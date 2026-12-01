@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "exploitradar-pro"
+version = "2.0.0"
+description = "Triage de pentest automatizado desde la terminal: nmap + searchsploit, priorizado por riesgo."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+keywords = ["pentest", "nmap", "searchsploit", "redteam", "security", "triage"]
+dependencies = []  # solo stdlib, a propósito
+
+[project.scripts]
+exploitradar = "exploitradar.cli:main"
+
+[tool.setuptools]
+packages = ["exploitradar"]

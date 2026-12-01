@@ -1,0 +1,100 @@
+# ExploitRadar Pro
+
+> Triage de pentest automatizado **desde la terminal**. Le das una o varias IPs,
+> lanza `nmap`, cruza cada servicio con exploits públicos (`searchsploit`) y te
+> dice, puerto a puerto y **ordenado por riesgo**, qué probar y por qué.
+
+Reescritura CLI de [ExploitRadar](https://github.com/Cld3r0n/ExploitRadar)
+(que era una GUI de escritorio). Mismo cerebro — reglas por servicio + cruce con
+exploits — pero scriptable, concurrente y sin ventana.
+
+- **Cero dependencias.** Solo la librería estándar de Python (3.8+).
+- **Scriptable.** Salida en color para humanos, informe en Markdown / JSON / HTML.
+- **Concurrente.** Escanea varios objetivos a la vez.
+- **Robusto.** Timeouts, host caído controlado, y si falta `nmap`/`searchsploit`
+  te lo dice en vez de reventar.
+
+> ⚠️ Úsalo **solo** contra sistemas para los que tengas autorización explícita.
+
+## Instalación
+
+Necesitas `nmap` y (opcional, para el cruce de exploits) `searchsploit` en el PATH.
+
+```bash
+pip install .
+# o sin instalar:
+python -m exploitradar --help
+```
+
+## Uso
+
+```bash
+# Escaneo estándar de un host, informe en Markdown
+exploitradar 10.10.10.5 -o informe.md
+
+# Varios hosts en paralelo, escaneo completo, informe HTML
+exploitradar 10.10.10.5 10.10.10.6 -l completo -f html -o informe.html
+
+# Solo lo importante: riesgo alto o crítico
+exploitradar 10.10.10.5 --min-risk alta
+
+# Sin tocar la red: analiza un XML de nmap que ya tengas
+exploitradar lab --from-xml escaneo.xml
+
+# Rápido y sin consultar searchsploit
+exploitradar 10.10.10.5 -l rapido --no-exploits
+```
+
+### Opciones
+
+| Opción | Qué hace |
+|---|---|
+| `-l, --level` | `rapido` (-sV) · `estandar` (-sC -sV) · `completo` (-A -p-) |
+| `--from-xml ARCHIVO` | Analiza un XML de nmap existente en vez de escanear |
+| `--no-exploits` | No consultar searchsploit |
+| `--min-risk` | Mostrar solo `baja`/`media`/`alta`/`critica` o superior |
+| `-f, --format` | Formato del informe: `markdown` · `json` · `html` |
+| `-o, --out` | Guardar informe en archivo |
+| `-c, --concurrency` | Objetivos en paralelo (por defecto 4) |
+| `-t, --timeout` | Segundos máximos por escaneo (por defecto 600) |
+
+El color se desactiva solo si rediriges la salida o defines `NO_COLOR`.
+
+## Cómo prioriza el riesgo
+
+`baja < media < alta < critica`. Cada servicio tiene una regla con su riesgo
+base (ver `exploitradar/rules.py`). **Si `searchsploit` encuentra un exploit
+público para la versión detectada, ese puerto sube a `critica`** y se ordena el
+primero: el color es una conclusión, no un adorno.
+
+## Arquitectura
+
+```
+exploitradar/
+  scanner.py   nmap: lanzar + parsear XML (tolera host caído)
+  rules.py     reglas por servicio, nombres amigables, scoring de riesgo
+  exploits.py  searchsploit con caché; degrada a vacío si no está
+  report.py    informe en markdown / json / html
+  terminal.py  color ANSI y tablas (stdlib)
+  cli.py       argparse + orquestación concurrente
+```
+
+## Tests
+
+```bash
+python tests/test_core.py     # o: python -m pytest
+```
+
+No tocan la red (usan un XML de ejemplo): parser, reglas, scoring e informe.
+
+## Qué cambió respecto al original
+
+- GUI Tkinter → CLI. Fuera `gui.py`, generadores de icono/banner e instalador `.desktop`.
+- Núcleo refactorizado en módulos reutilizables + paquete `pip` con comando `exploitradar`.
+- Nuevo: multi-host concurrente, `--from-xml`, filtro `--min-risk`, informe JSON/HTML,
+  más reglas de servicio (LDAP, Redis, MongoDB, VNC, Elasticsearch, IMAP/POP3…),
+  CVEs extraídos de searchsploit, timeouts y degradación elegante, y tests.
+
+## Licencia
+
+MIT (ver `LICENSE`). Fork de ExploitRadar de Cld3r0n.
