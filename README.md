@@ -26,7 +26,19 @@ pip install .
 python -m exploitradar --help
 ```
 
-## Uso
+## TUI (interfaz interactiva)
+
+```bash
+exploitradar --tui      # o el comando dedicado:
+exploitradar-tui
+```
+
+Portada con el radar en morado → formulario (objetivo, nivel, XML, exploits,
+riesgo) → escaneo con spinner → tabla navegable por riesgo con detalle por puerto.
+Teclas: `↑↓`/`jk` mover · `←→`/espacio cambiar opción · `f` filtro de riesgo ·
+`g` guardar informe · `n` nuevo escaneo · `q`/`ESC` salir. Solo `curses` (stdlib).
+
+## Uso (CLI)
 
 ```bash
 # Escaneo estándar de un host, informe en Markdown
