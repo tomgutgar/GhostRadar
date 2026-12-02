@@ -55,6 +55,9 @@ exploitradar lab --from-xml escaneo.xml
 
 # Rápido y sin consultar searchsploit
 exploitradar 10.10.10.5 -l rapido --no-exploits
+
+# Confirmar vulnerabilidades con los scripts NSE de nmap (no intrusivos)
+exploitradar 10.10.10.5 --verify --min-risk alta
 ```
 
 ### Opciones
@@ -64,6 +67,7 @@ exploitradar 10.10.10.5 -l rapido --no-exploits
 | `-l, --level` | `rapido` (-sV) · `estandar` (-sC -sV) · `completo` (-A -p-) |
 | `--from-xml ARCHIVO` | Analiza un XML de nmap existente en vez de escanear |
 | `--no-exploits` | No consultar searchsploit |
+| `--verify` | Confirmar vulns con los scripts NSE `vuln` de nmap (no intrusivos; escaneo en vivo, más lento) |
 | `--min-risk` | Mostrar solo `baja`/`media`/`alta`/`critica` o superior |
 | `-f, --format` | Formato del informe: `markdown` · `json` · `html` |
 | `-o, --out` | Guardar informe en archivo |
@@ -78,6 +82,16 @@ El color se desactiva solo si rediriges la salida o defines `NO_COLOR`.
 base (ver `exploitradar/rules.py`). **Si `searchsploit` encuentra un exploit
 público para la versión detectada, ese puerto sube a `critica`** y se ordena el
 primero: el color es una conclusión, no un adorno.
+
+Con `--verify`, nmap lanza sus scripts NSE de detección (`vuln`, excluyendo
+`dos` y `exploit`) y cada recomendación se marca como **confirmada**, **probable**
+o **no vista**: así distingues lo que es vulnerable de verdad de lo que solo se
+infiere por la versión. Una vuln confirmada sube a `critica`.
+
+> **ExploitRadar triaja y verifica; no explota.** Para los exploits encontrados
+> deja a mano el comando (`searchsploit -x/-m <id>`) para que tú revises el PoC
+> y decidas, siempre dentro de tu alcance autorizado. No hay modo de disparo
+> automático a propósito: eso convertiría la herramienta en un arma autónoma.
 
 ## Arquitectura
 

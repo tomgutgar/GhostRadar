@@ -9,7 +9,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from exploitradar import report, rules
+from exploitradar import exploits, report, rules, verify
 from exploitradar.scanner import parse_nmap_xml
 
 SAMPLE_XML = """<?xml version="1.0"?>
@@ -114,6 +114,84 @@ def test_report_formats_render():
 
     html_out = report.render(bundle, "html")
     assert "<html" in html_out and "10.0.0.5" in html_out
+
+
+def test_verify_parse_state():
+    assert verify._parse_state("  VULNERABLE:\n    State: VULNERABLE") == "VULNERABLE"
+    assert verify._parse_state("State: LIKELY VULNERABLE") == "LIKELY"
+    assert verify._parse_state("State: NOT VULNERABLE") == "NOT"
+    assert verify._parse_state("") == "NOT"
+
+
+def test_apply_verification_marks_and_bumps_risk():
+    recs = [
+        {"port": 80, "risk": "baja", "verified": None},
+        {"port": 22, "risk": "media", "verified": None},
+        {"port": 21, "risk": "alta", "verified": None},
+        {"port": 25, "risk": "media", "verified": None},
+    ]
+    vuln = {
+        80: [{"id": "a", "output": "", "state": "VULNERABLE"}],
+        22: [{"id": "b", "output": "", "state": "LIKELY"}],
+        21: [{"id": "c", "output": "", "state": "NOT"}],
+        # 25 no aparece: queda sin verificar (None)
+    }
+    rules.apply_verification(recs, vuln)
+    by_port = {r["port"]: r for r in recs}
+    assert by_port[80]["verified"] == "VULNERABLE" and by_port[80]["risk"] == "critica"
+    assert by_port[22]["verified"] == "LIKELY" and by_port[22]["risk"] == "alta"
+    assert by_port[21]["verified"] == "NOT" and by_port[21]["risk"] == "alta"  # no baja
+    assert by_port[25]["verified"] is None
+
+
+def test_manual_commands():
+    assert exploits.manual_commands("45233") == ["searchsploit -x 45233", "searchsploit -m 45233"]
+    assert exploits.manual_commands("") == []
+
+
+def test_report_includes_verification_and_links():
+    host = {
+        "result": {"ip": "10.0.0.9", "up": True, "ports": [
+            {"port": 80, "protocol": "tcp", "state": "open", "service": "http",
+             "product": "Apache", "version": "2.4.49", "scripts": []}]},
+        "recommendations": [{"port": 80, "service": "http", "friendly_service": "web",
+            "product": "Apache", "version": "2.4.49", "suggestion": "x", "reason": "y",
+            "command": None, "risk": "critica", "exploit_count": 1, "verified": "VULNERABLE"}],
+        "exploits_by_port": {80: [{"title": "Path Traversal", "path": "p", "edb_id": "50383",
+            "cves": ["CVE-2021-41773"], "manual": exploits.manual_commands("50383")}]},
+        "vuln_by_port": {80: [{"id": "http-vuln", "output": "State: VULNERABLE", "state": "VULNERABLE"}]},
+        "vuln_host": [],
+    }
+    bundle = report.build_bundle([host])
+    for fmt in ("markdown", "html"):
+        txt = report.render(bundle, fmt)
+        assert "CONFIRMADA" in txt
+        assert "nvd.nist.gov/vuln/detail/CVE-2021-41773" in txt
+        assert "exploit-db.com/exploits/50383" in txt
+        assert "searchsploit -m 50383" in txt
+
+
+def test_run_cancellable_kills_process():
+    import subprocess
+    import threading
+    import time
+    from exploitradar import scanner
+
+    # Proceso largo que cancelamos enseguida: debe morir, no esperar.
+    ev = threading.Event()
+    threading.Timer(0.3, ev.set).start()
+    t0 = time.monotonic()
+    try:
+        scanner.run_cancellable(
+            [sys.executable, "-c", "import time; time.sleep(10)"], timeout=30, cancel_event=ev)
+        assert False, "debería haberse cancelado"
+    except scanner.ScanCancelled:
+        assert time.monotonic() - t0 < 3
+
+    # Un returncode != 0 se refleja junto con stderr.
+    rc, err = scanner.run_cancellable(
+        [sys.executable, "-c", "import sys; sys.stderr.write('x'); sys.exit(2)"], timeout=10)
+    assert rc == 2 and "x" in err
 
 
 def _run_all():
