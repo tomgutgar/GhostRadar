@@ -171,6 +171,24 @@ def test_report_includes_verification_and_links():
         assert "searchsploit -m 50383" in txt
 
 
+def test_suggestion_fills_real_ip_and_port():
+    ports = [
+        {"port": 80, "state": "open", "service": "http", "product": "", "version": ""},
+        {"port": 445, "state": "open", "service": "netbios-ssn", "product": "", "version": ""},
+        {"port": 1234, "state": "open", "service": "raro", "product": "", "version": ""},
+    ]
+    recs = {r["port"]: r for r in rules.get_recommendations(ports, "192.168.37.148")}
+    # http: gobuster/nikto deben llevar la IP real, sin el placeholder.
+    assert "192.168.37.148" in recs[80]["suggestion"]
+    assert "<ip>" not in recs[80]["suggestion"]
+    # DEFAULT_RULE: <puerto> y <ip> rellenados.
+    assert "192.168.37.148" in recs[1234]["suggestion"]
+    assert "1234" in recs[1234]["suggestion"]
+    assert "<puerto>" not in recs[1234]["suggestion"]
+    # El command precalculado sigue con la IP real.
+    assert recs[445]["command"] == ["smbclient", "-L", "//192.168.37.148/", "-N"]
+
+
 def test_run_cancellable_kills_process():
     import subprocess
     import threading
