@@ -9,8 +9,8 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from exploitradar import exploits, report, rules, verify
-from exploitradar.scanner import parse_nmap_xml
+from ghostradar import exploits, report, rules, verify
+from ghostradar.scanner import parse_nmap_xml
 
 SAMPLE_XML = """<?xml version="1.0"?>
 <nmaprun>
@@ -193,7 +193,7 @@ def test_run_cancellable_kills_process():
     import subprocess
     import threading
     import time
-    from exploitradar import scanner
+    from ghostradar import scanner
 
     # Proceso largo que cancelamos enseguida: debe morir, no esperar.
     ev = threading.Event()
@@ -218,6 +218,14 @@ def _run_all():
         fn()
         print(f"  ok  {fn.__name__}")
     print(f"\n{len(checks)} checks pasados.")
+
+
+def test_tui_logo_and_icon_are_aligned():
+    from ghostradar import tui
+    assert len({len(ln) for ln in tui.LOGO}) == 1          # todas las filas igual de anchas
+    assert all(len(set(len(g) for g in rows)) == 1 for rows in tui._GLYPHS.values())
+    assert tui.ICON[0].strip(tui._BLANK) and tui.ICON[-1].strip(tui._BLANK)  # sin filas vacías
+    assert any(ln[:1].strip(tui._BLANK) for ln in tui.ICON)  # pegado a la izquierda
 
 
 if __name__ == "__main__":

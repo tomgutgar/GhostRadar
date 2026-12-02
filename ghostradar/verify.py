@@ -77,7 +77,7 @@ def run_vuln_scripts(target, ports, timeout=600, cancel_event=None):
         return {}, []
     port_arg = ",".join(str(p) for p in open_ports)
 
-    fd, xml_path = tempfile.mkstemp(suffix=".xml", prefix="exploitradar_vuln_")
+    fd, xml_path = tempfile.mkstemp(suffix=".xml", prefix="ghostradar_vuln_")
     os.close(fd)
     try:
         rc, err = run_cancellable(

@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "exploitradar-pro"
+name = "ghostradar"
 version = "2.1.0"
 description = "Triage de pentest automatizado desde la terminal: nmap + searchsploit, priorizado por riesgo."
 readme = "README.md"
@@ -16,8 +16,8 @@ dependencies = [
 ]
 
 [project.scripts]
-exploitradar = "exploitradar.cli:main"
-exploitradar-tui = "exploitradar.tui:run"
+ghostradar = "ghostradar.cli:main"
+ghostradar-tui = "ghostradar.tui:run"
 
 [tool.setuptools]
-packages = ["exploitradar"]
+packages = ["ghostradar"]

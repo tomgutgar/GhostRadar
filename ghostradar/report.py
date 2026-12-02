@@ -25,7 +25,7 @@ def _cve_links_md(cves):
 def build_bundle(hosts):
     return {
         "generated": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z"),
-        "tool": "ExploitRadar Pro",
+        "tool": "GhostRadar",
         "hosts": hosts,
     }
 
@@ -37,8 +37,8 @@ def to_json(bundle):
 # ---------------------------------------------------------------- Markdown ---
 
 def to_markdown(bundle):
-    lines = ["# Informe ExploitRadar Pro", "", f"Generado: {bundle['generated']}", "",
-             "> ExploitRadar triaja y verifica; **no explota**. Los comandos de PoC son "
+    lines = ["# Informe GhostRadar", "", f"Generado: {bundle['generated']}", "",
+             "> GhostRadar triaja y verifica; **no explota**. Los comandos de PoC son "
              "sugerencias para ejecutar a mano, solo contra sistemas autorizados.", ""]
     for host in bundle["hosts"]:
         lines += _markdown_host(host)
@@ -121,9 +121,9 @@ def to_html(bundle):
     e = html.escape
     out = ["<!doctype html><html lang='es'><head><meta charset='utf-8'>",
            "<meta name='viewport' content='width=device-width,initial-scale=1'>",
-           "<title>Informe ExploitRadar Pro</title>",
+           "<title>Informe GhostRadar</title>",
            f"<style>{_HTML_CSS}</style></head><body>",
-           "<h1>Informe ExploitRadar Pro</h1>",
+           "<h1>Informe GhostRadar</h1>",
            f"<p class='muted'>Generado: {e(bundle['generated'])}</p>"]
 
     for host in bundle["hosts"]:

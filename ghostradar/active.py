@@ -1,6 +1,6 @@
 """Modo activo: recorre las alertas de un host y, para cada comando sugerido,
 lo muestra, pide confirmación explícita y solo lo ejecuta si el usuario dice
-que sí. Nunca ejecuta nada sin esa confirmación — ExploitRadar no dispara
+que sí. Nunca ejecuta nada sin esa confirmación — GhostRadar no dispara
 nada por su cuenta.
 
 Los únicos comandos que puede sugerir son los que ya generaban `rules.py`

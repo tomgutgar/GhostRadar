@@ -62,7 +62,7 @@ def run_cancellable(cmd, timeout, cancel_event=None):
     (returncode, stderr_text). Lanza ScanCancelled si `cancel_event` se activa,
     o subprocess.TimeoutExpired si se pasa de tiempo.
     """
-    fd, err_path = tempfile.mkstemp(suffix=".err", prefix="exploitradar_")
+    fd, err_path = tempfile.mkstemp(suffix=".err", prefix="ghostradar_")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as errf:
             proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=errf, text=True)
@@ -100,7 +100,7 @@ def run_nmap(target, level="estandar", timeout=600, extra_args=None, cancel_even
     if extra_args:
         args += list(extra_args)
 
-    fd, xml_path = tempfile.mkstemp(suffix=".xml", prefix="exploitradar_")
+    fd, xml_path = tempfile.mkstemp(suffix=".xml", prefix="ghostradar_")
     os.close(fd)
     try:
         rc, err = run_cancellable(["nmap", *args, "-oX", xml_path, target], timeout, cancel_event)

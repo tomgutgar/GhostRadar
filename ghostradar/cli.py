@@ -1,4 +1,4 @@
-"""Interfaz de línea de comandos de ExploitRadar Pro.
+"""Interfaz de línea de comandos de GhostRadar.
 
 Escanea uno o varios objetivos, cruza cada servicio con reglas y exploits
 públicos, lo pinta ordenado por riesgo en la terminal y, si quieres, genera un
@@ -19,7 +19,7 @@ RISK_CHOICES = ["baja", "media", "alta", "critica"]
 def _build_parser():
     levels = ", ".join(f"{k} ({v['label']})" for k, v in SCAN_LEVELS.items())
     p = argparse.ArgumentParser(
-        prog="exploitradar",
+        prog="ghostradar",
         description="Triage de pentest automatizado desde la terminal. "
                     "Escanea con nmap, cruza con searchsploit y prioriza por riesgo.",
         epilog="Úsalo solo contra sistemas para los que tengas autorización.",
