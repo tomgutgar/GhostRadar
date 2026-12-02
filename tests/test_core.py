@@ -228,5 +228,33 @@ def test_tui_logo_and_icon_are_aligned():
     assert any(ln[:1].strip(tui._BLANK) for ln in tui.ICON)  # pegado a la izquierda
 
 
+def test_tui_scan_error_is_reported_not_crash():
+    # Regresión: el recuadro animado pisaba el dict del resultado y un
+    # ScanError (p. ej. nmap no instalado) tumbaba el TUI.
+    import time
+    from ghostradar import tui
+    from ghostradar.scanner import ScanError
+
+    class Scr:
+        def getmaxyx(self): return 30, 100
+        def getch(self): return -1
+        def addstr(self, *a): pass
+        erase = refresh = nodelay = border = attron = attroff = addstr
+
+    def boom(*a, **k):
+        time.sleep(0.3)  # que dé tiempo a pintar algún fotograma
+        raise ScanError("nmap no está instalado o no está en el PATH.")
+
+    saved = tui.engine.analyze
+    tui.engine.analyze = boom
+    try:
+        app = tui.Tui(Scr())
+        app.form["target"] = "10.0.0.5"
+        assert app.scanning_screen() == "results"
+        assert app.host is None and "nmap" in app.message
+    finally:
+        tui.engine.analyze = saved
+
+
 if __name__ == "__main__":
     _run_all()

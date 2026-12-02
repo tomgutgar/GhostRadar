@@ -40,13 +40,14 @@ Portada con el radar en morado → formulario (objetivo, nivel, XML, exploits,
 riesgo) → escaneo con spinner → tabla navegable por riesgo con detalle por puerto.
 Teclas: `↑↓`/`jk` mover · `←→`/espacio cambiar opción · `f` filtro de riesgo ·
 `e` modo activo · `g` guardar informe · `n` nuevo escaneo · `q`/`ESC` salir.
-Solo `curses` (stdlib; en Windows se instala `windows-curses` automáticamente).
+Sin dependencias: se pinta con secuencias ANSI y respeta el fondo del terminal
+(transparencias e imágenes incluidas). Pensado para terminales con 256 colores.
 
 **Modo activo (`e`):** sobre el puerto seleccionado, recorre sus comandos
 sugeridos (misma lista que `--active` en la CLI) y por cada uno pregunta
 `[s/N/q]` antes de lanzarlo. Al confirmar, un panel muestra la salida del
-proceso línea a línea mientras corre (un "tmux" casero hecho con el propio
-`curses`, sin dependencia nueva); `q`/`ESC` lo mata, y hay un tope de 60s.
+proceso línea a línea mientras corre (un "tmux" casero, sin dependencia
+nueva); `q`/`ESC` lo mata, y hay un tope de 60s.
 Con `--active-log ARCHIVO` (el mismo flag que la CLI) cada comando, su
 salida y su código de salida quedan también en ese archivo.
 

@@ -1,19 +1,16 @@
-"""Interfaz de terminal (TUI) de GhostRadar, con curses (stdlib).
+"""Interfaz de terminal (TUI) de GhostRadar, pintada con ANSI (ver term.py).
 
 Pantallas: portada animada (Gengar + logo) -> formulario -> escaneando -> resultados.
 Comparte el mismo motor que la CLI (ghostradar.engine).
 """
-import curses
 import os
 import random
 import shlex
-import shutil
 import subprocess
-import sys
 import threading
 import time
 
-from . import active, engine, report
+from . import active, engine, report, term
 from .rules import RISK_ORDER
 from .scanner import SCAN_LEVELS, ScanCancelled, ScanError
 
@@ -92,27 +89,20 @@ LOGO_W = len(LOGO[0])
 SUBTITLE = "» triage de pentest · nmap + searchsploit · modo fantasma «"
 _SPIN = "⣾⣽⣻⢿⡿⣟⣯⣷"
 
-# Pares de color de curses.
+# Pares de color (term.py los traduce a ANSI).
 (P_PURPLE, P_BAJA, P_MEDIA, P_ALTA, P_CRIT, P_SEL, P_DIM, P_TITLE,
- P_GHOST) = range(1, 10)
+ P_GHOST, P_SHADOW) = range(1, 11)
 _RISK_PAIR = {"baja": P_BAJA, "media": P_MEDIA, "alta": P_ALTA, "critica": P_CRIT}
 _FIELDS = ["target", "xml", "level", "exploits", "verify", "min_risk"]
 _RISKS = ["baja", "media", "alta", "critica"]
 
 
 def _init_colors():
-    curses.start_color()
-    curses.use_default_colors()
-    purple = 141 if curses.COLORS >= 256 else curses.COLOR_MAGENTA
-    curses.init_pair(P_PURPLE, purple, -1)
-    curses.init_pair(P_BAJA, curses.COLOR_GREEN, -1)
-    curses.init_pair(P_MEDIA, curses.COLOR_YELLOW, -1)
-    curses.init_pair(P_ALTA, curses.COLOR_RED, -1)
-    curses.init_pair(P_CRIT, curses.COLOR_RED, -1)
-    curses.init_pair(P_SEL, curses.COLOR_BLACK, purple)
-    curses.init_pair(P_DIM, curses.COLOR_WHITE, -1)
-    curses.init_pair(P_TITLE, purple, -1)
-    curses.init_pair(P_GHOST, 54 if curses.COLORS >= 256 else curses.COLOR_MAGENTA, -1)
+    for pair, sgr in ((P_PURPLE, "38;5;141"), (P_BAJA, "32"), (P_MEDIA, "33"),
+                      (P_ALTA, "31"), (P_CRIT, "31"), (P_SEL, "30;48;5;141"),
+                      (P_DIM, "37"), (P_TITLE, "38;5;141"), (P_GHOST, "38;5;54"),
+                      (P_SHADOW, "38;5;91")):
+        term.init_pair(pair, sgr)
 
 
 def _draw_sprite(scr, y, x, line, attr):
@@ -131,7 +121,7 @@ def _draw_sprite(scr, y, x, line, attr):
 
 
 def _draw_logo_line(scr, y, x, line):
-    """Pinta una fila del logo (portada ANSI): █ en morado, la sombra más oscura."""
+    """Pinta una fila del logo: █ en morado, la sombra más oscura."""
     i = 0
     while i < len(line):
         solid = line[i] == "█"
@@ -139,7 +129,7 @@ def _draw_logo_line(scr, y, x, line):
         while j < len(line) and (line[j] == "█") == solid:
             j += 1
         if line[i:j].strip():
-            _addstr(scr, y, x + i, line[i:j], "purple_bold" if solid else "shadow")
+            _addstr(scr, y, x + i, line[i:j], term.color_pair(P_PURPLE) | term.A_BOLD if solid else term.color_pair(P_SHADOW))
         i = j
 
 
@@ -149,127 +139,8 @@ def _addstr(scr, y, x, text, attr=0):
     if 0 <= y < h and x < w:
         try:
             scr.addstr(y, x, text[: max(0, w - x - 1)], attr)
-        except curses.error:
+        except term.error:
             pass
-
-
-# ------------------------------------------------------------------ portada
-# Se pinta ANTES de arrancar curses y con ANSI a mano: el curses de Windows
-# (PDCurses) convierte el "fondo por defecto" en negro explícito, y cada
-# carácter de Gengar salía con su recuadro. Aquí solo se cambia el color de
-# letra y nunca el fondo, así se ve el terminal detrás, como un PNG.
-_SGR = {"purple": "38;5;141", "purple_bold": "1;38;5;141", "purple_dim": "2;38;5;141",
-        "shadow": "38;5;91", "ghost": "38;5;54", "dim": "37"}
-
-
-class _AnsiCanvas:
-    """Lienzo con la interfaz mínima de una ventana curses (getmaxyx, erase,
-    addstr, refresh) para reutilizar _addstr y compañía."""
-
-    def __init__(self, out):
-        self.out = out
-        self.size = None
-
-    def getmaxyx(self):
-        return self.h, self.w
-
-    def erase(self):
-        self.w, self.h = shutil.get_terminal_size()
-        if (self.w, self.h) != self.size:
-            self.out.write("\033[2J")  # si cambia el tamaño, limpia restos
-            self.size = (self.w, self.h)
-        self.cells = [[(" ", None)] * self.w for _ in range(self.h)]
-
-    def addstr(self, y, x, text, style=None):
-        row = self.cells[y]
-        for i, ch in enumerate(text):
-            if 0 <= x + i < self.w:
-                row[x + i] = (ch, style)
-
-    def refresh(self):
-        parts = []
-        for r, row in enumerate(self.cells):
-            parts.append(f"\033[{r + 1};1H\033[0m")
-            cur = None
-            for ch, st in row[: self.w - 1]:  # la última columna, nunca: evita scroll
-                st = None if ch == " " else st
-                if st != cur:
-                    parts.append(f"\033[0;{_SGR[st]}m" if st else "\033[0m")
-                    cur = st
-                parts.append(ch)
-        parts.append("\033[0m")
-        self.out.write("".join(parts))
-        self.out.flush()
-
-
-def _console_write(text):
-    """Escribe en el búfer de consola ACTIVO de Windows (CONOUT$). PDCurses usa
-    su propio búfer: lo que va por sys.stdout cae en el original y solo se ve
-    al salir. Activa las secuencias VT mientras escribe y deja el modo como estaba."""
-    import ctypes
-    from ctypes import wintypes
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.CreateFileW.restype = wintypes.HANDLE
-    handle = k32.CreateFileW("CONOUT$", 0xC0000000, 3, None, 3, 0, None)  # R/W, compartido, OPEN_EXISTING
-    if handle in (None, wintypes.HANDLE(-1).value):
-        return
-    try:
-        mode = wintypes.DWORD()
-        k32.GetConsoleMode(handle, ctypes.byref(mode))
-        # PDCurses deja su búfer sin PROCESSED_OUTPUT (0x1): sin él, VT (0x4) no
-        # interpreta nada y las secuencias saldrían como texto.
-        k32.SetConsoleMode(handle, mode.value | 0x0001 | 0x0004)
-        written = wintypes.DWORD()
-        k32.WriteConsoleW(handle, text, len(text), ctypes.byref(written), None)
-        k32.SetConsoleMode(handle, mode.value)
-    finally:
-        k32.CloseHandle(handle)
-
-
-class _AnsiOverlay:
-    """Pinta encima de curses (Windows) con ANSI: solo color de letra, fondo
-    intacto. DECSC/DECRC (ESC 7 / ESC 8) guardan y devuelven cursor y colores,
-    así PDCurses no se entera de que alguien ha escrito por medio."""
-
-    def __init__(self, h, w):
-        self.h, self.w = h, w
-        self.parts = ["7"]
-
-    def getmaxyx(self):
-        return self.h, self.w
-
-    def addstr(self, y, x, text, style):
-        self.parts.append(f"[{y + 1};{x + 1}H[0;{_SGR[style]}m{text}")
-
-    def flush(self):
-        _console_write("".join(self.parts) + "8")
-
-
-def _raw_keys():
-    """Pone stdin en modo carácter a carácter (POSIX). Devuelve cómo restaurarlo."""
-    if os.name == "nt":
-        return lambda: None
-    import termios
-    import tty
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    tty.setcbreak(fd)
-    return lambda: termios.tcsetattr(fd, termios.TCSADRAIN, old)
-
-
-def _key_pressed():
-    """¿Hay alguna tecla pulsada? La consume (flechas incluidas) sin bloquear."""
-    if os.name == "nt":
-        import msvcrt
-        hit = msvcrt.kbhit()
-        while msvcrt.kbhit():
-            msvcrt.getwch()
-        return hit
-    import select
-    ready = select.select([sys.stdin], [], [], 0)[0]
-    if ready:
-        os.read(sys.stdin.fileno(), 64)
-    return bool(ready)
 
 
 # Fotogramas de la intro (a 40 ms cada uno): Gengar se materializa,
@@ -316,7 +187,7 @@ def _draw_splash(scr, t, noise):
                 else:
                     out.append(" ")
             _draw_sprite(scr, gy + i, gx + dx, "".join(out),
-                         "purple_bold" if p >= 1 else "purple")
+                         term.color_pair(P_PURPLE) | term.A_BOLD if p >= 1 else term.color_pair(P_PURPLE))
 
     sweep = (t - _LOGO_START) * 4
     if sweep > 0:
@@ -324,47 +195,39 @@ def _draw_splash(scr, t, noise):
             if logo is LOGO:
                 _draw_logo_line(scr, ly + i, lx, line[:sweep])
             else:
-                _addstr(scr, ly + i, lx, line[:sweep], "purple_bold")
+                _addstr(scr, ly + i, lx, line[:sweep], term.color_pair(P_PURPLE) | term.A_BOLD)
             if sweep < lw and line.strip():
-                _addstr(scr, ly + i, lx + sweep, "▓▒░", "purple")
+                _addstr(scr, ly + i, lx + sweep, "▓▒░", term.color_pair(P_PURPLE))
 
     by = ly + len(logo) + 1
     n = max(0, (t - _SUB_START) * 3)
     if n:
         sub = SUBTITLE[:n] + ("▌" if n < len(SUBTITLE) else "")
-        _addstr(scr, by, cx - len(SUBTITLE) // 2, sub, "dim")
+        _addstr(scr, by, cx - len(SUBTITLE) // 2, sub, term.color_pair(P_DIM))
     if t >= _INTRO:
         prompt = "[ pulsa una tecla para infiltrarte ]"
         _addstr(scr, by + 2, cx - len(prompt) // 2, prompt,
-                "purple_bold" if (t // 10) % 2 else "purple_dim")
+                term.color_pair(P_PURPLE) | term.A_BOLD if (t // 10) % 2 else term.color_pair(P_PURPLE) | term.A_DIM)
     scr.refresh()
 
 
-def splash():
+def splash(scr):
     """Intro animada. Una tecla durante la animación la salta; otra, entra."""
-    out = sys.stdout
-    if not out.isatty():
-        return
-    if os.name == "nt":
-        os.system("")  # activa las secuencias ANSI en la consola clásica de Windows
     noise = [[random.random() for _ in line] for line in ICON]
-    out.write("\033[?1049h\033[?25l\033[2J")  # pantalla alternativa, sin cursor
-    restore = _raw_keys()
-    try:
-        canvas, t = _AnsiCanvas(out), 0
-        while True:
-            _draw_splash(canvas, t, noise)
-            if _key_pressed():
-                if t >= _INTRO:
-                    break
-                t = _INTRO
-                continue
-            time.sleep(0.04)
-            t += 1
-    finally:
-        restore()
-        out.write("\033[0m\033[?25h\033[?1049l")
-        out.flush()
+    scr.nodelay(True)
+    t = 0
+    while True:
+        _draw_splash(scr, t, noise)
+        if scr.getch() != -1:
+            if t >= _INTRO:
+                break
+            t = _INTRO
+            continue
+        term.napms(40)
+        t += 1
+    while scr.getch() != -1:  # restos de una flecha (ESC [ A) que no lleguen al formulario
+        pass
+    scr.nodelay(False)
 
 
 class Tui:
@@ -378,7 +241,6 @@ class Tui:
         self.sel = 0           # fila seleccionada en resultados
         self.view_filter = "baja"
         self.message = ""
-        self._ghost_pos = None  # dónde está pintado el Gengar del formulario
 
     def _getkey(self):
         """getch normalizando flechas. Evita que una flecha (ESC[...) se tome
@@ -393,8 +255,9 @@ class Tui:
             return 27  # ESC de verdad
         result = -1
         if nxt in (ord("["), ord("O")):
-            result = {65: curses.KEY_UP, 66: curses.KEY_DOWN,
-                      67: curses.KEY_RIGHT, 68: curses.KEY_LEFT}.get(self.scr.getch(), -1)
+            result = {65: term.KEY_UP, 66: term.KEY_DOWN,
+                      67: term.KEY_RIGHT, 68: term.KEY_LEFT,
+                      90: term.KEY_BTAB}.get(self.scr.getch(), -1)
         self.scr.nodelay(False)
         return result
 
@@ -403,42 +266,38 @@ class Tui:
         """Marco morado común: título arriba, reloj/prompt a la derecha y
         ayuda de teclas en el borde de abajo."""
         h, w = self.scr.getmaxyx()
-        attr = curses.color_pair(P_PURPLE)
+        attr = term.color_pair(P_PURPLE)
         self.scr.attron(attr)
         try:
             self.scr.border()
-        except curses.error:
+        except term.error:
             pass
         self.scr.attroff(attr)
         _addstr(self.scr, 0, 2, "╡ ", attr)
-        _addstr(self.scr, 0, 4, "GHOSTRADAR", curses.color_pair(P_PURPLE) | curses.A_BOLD)
-        _addstr(self.scr, 0, 16, f" :: {title} ╞", curses.color_pair(P_TITLE) | curses.A_BOLD)
+        _addstr(self.scr, 0, 4, "GHOSTRADAR", term.color_pair(P_PURPLE) | term.A_BOLD)
+        _addstr(self.scr, 0, 14, f" :: {title} ╞", term.color_pair(P_TITLE) | term.A_BOLD)
         tag = f"╡ ghost@radar {time.strftime('%H:%M:%S')} ╞"
         if w > len(title) + len(tag) + 26:
-            _addstr(self.scr, 0, w - len(tag) - 2, tag, curses.color_pair(P_GHOST) | curses.A_BOLD)
+            _addstr(self.scr, 0, w - len(tag) - 2, tag, term.color_pair(P_GHOST) | term.A_BOLD)
         if hint:
-            _addstr(self.scr, h - 1, 2, f"╡ {hint} ╞", curses.color_pair(P_DIM))
+            _addstr(self.scr, h - 1, 2, f"╡ {hint} ╞", term.color_pair(P_DIM))
+
+    def _draw_ghost(self, h, w):
+        """Gengar vigilando a la derecha, en morado oscuro, si cabe."""
+        if h >= len(ICON) + 2 and w >= 84 + ICON_W:
+            for i, line in enumerate(ICON):
+                _draw_sprite(self.scr, (h - len(ICON)) // 2 + i, w - ICON_W - 3, line,
+                             term.color_pair(P_GHOST))
 
     # ------------------------------------------------------------- formulario
     def _draw_form(self):
         h, w = self.scr.getmaxyx()
-        # Gengar vigilando a la derecha, en morado oscuro, si cabe.
-        ghost = ((h - len(ICON)) // 2, w - ICON_W - 3) if (
-            h >= len(ICON) + 2 and w >= 84 + ICON_W) else None
-        overlay = ghost and os.name == "nt"
-        if ghost != self._ghost_pos:
-            # Se movió o desaparece: repintado completo para borrar el anterior,
-            # que en Windows curses no conoce (va pintado por encima con ANSI).
-            self.scr.clear()
-            self._ghost_pos = ghost
         self.scr.erase()
-        if ghost and not overlay:  # ncurses respeta el fondo del terminal
-            for i, line in enumerate(ICON):
-                _draw_sprite(self.scr, ghost[0] + i, ghost[1], line, curses.color_pair(P_GHOST))
+        self._draw_ghost(h, w)
         self._chrome("nuevo escaneo",
                      "↑↓ campo · ←→/espacio cambiar · escribir texto · ENTER escanear · ESC salir")
-        _addstr(self.scr, 1, 4, "ghost@radar", curses.color_pair(P_PURPLE) | curses.A_BOLD)
-        _addstr(self.scr, 1, 15, ":~$ ./ghostradar --configurar", curses.color_pair(P_DIM))
+        _addstr(self.scr, 1, 4, "ghost@radar", term.color_pair(P_PURPLE) | term.A_BOLD)
+        _addstr(self.scr, 1, 15, ":~$ ./ghostradar --configurar", term.color_pair(P_DIM))
         rows = [
             ("Objetivo(s)", self.form["target"] or "(escribe una IP/host)"),
             ("XML nmap (opcional)", self.form["xml"] or "(vacío = escanear con nmap)"),
@@ -449,35 +308,28 @@ class Tui:
         ]
         for i, (label, value) in enumerate(rows):
             on = i == self.field
-            attr = curses.color_pair(P_SEL) | curses.A_BOLD if on else curses.A_NORMAL
-            _addstr(self.scr, 3 + i * 2, 3, "▶" if on else " ", curses.color_pair(P_PURPLE) | curses.A_BOLD)
+            attr = term.color_pair(P_SEL) | term.A_BOLD if on else term.A_NORMAL
+            _addstr(self.scr, 3 + i * 2, 3, "▶" if on else " ", term.color_pair(P_PURPLE) | term.A_BOLD)
             _addstr(self.scr, 3 + i * 2, 4, f"{label:>20}",
-                    curses.color_pair(P_TITLE) | curses.A_BOLD if on else curses.color_pair(P_DIM))
-            _addstr(self.scr, 3 + i * 2, 24, " ░ ", curses.color_pair(P_GHOST))
+                    term.color_pair(P_TITLE) | term.A_BOLD if on else term.color_pair(P_DIM))
+            _addstr(self.scr, 3 + i * 2, 24, " ░ ", term.color_pair(P_GHOST))
             _addstr(self.scr, 3 + i * 2, 27, f" {value} ", attr)
         _addstr(self.scr, 15, 4, "▓▒░ el fantasma solo mira: los PoC nunca se lanzan solos ░▒▓",
-                curses.color_pair(P_GHOST) | curses.A_BOLD)
+                term.color_pair(P_GHOST) | term.A_BOLD)
         if self.message:
-            _addstr(self.scr, 17, 4, f"[!] {self.message}", curses.color_pair(P_ALTA) | curses.A_BOLD)
+            _addstr(self.scr, 17, 4, f"[!] {self.message}", term.color_pair(P_ALTA) | term.A_BOLD)
         self.scr.refresh()
-        if overlay:
-            # PDCurses pinta cada carácter con fondo negro explícito: en Windows,
-            # Gengar va por encima con ANSI, como en la portada.
-            ov = _AnsiOverlay(h, w)
-            for i, line in enumerate(ICON):
-                _draw_sprite(ov, ghost[0] + i, ghost[1], line, "ghost")
-            ov.flush()
 
     def _edit_text(self, key):
         name = _FIELDS[self.field]
-        if key in (curses.KEY_BACKSPACE, 127, 8):
+        if key in (term.KEY_BACKSPACE, 127, 8):
             self.form[name] = self.form[name][:-1]
         elif 32 <= key < 127:
             self.form[name] += chr(key)
 
     def _cycle(self, key):
         name = _FIELDS[self.field]
-        step = 1 if key in (curses.KEY_RIGHT, ord(" ")) else -1
+        step = 1 if key in (term.KEY_RIGHT, ord(" ")) else -1
         if name == "level":
             keys = list(SCAN_LEVELS)
             self.form["level"] = keys[(keys.index(self.form["level"]) + step) % len(keys)]
@@ -498,13 +350,11 @@ class Tui:
             if key in (10, 13):  # ENTER
                 if self.form["target"] or self.form["xml"]:
                     self.message = ""
-                    self._ghost_pos = None
-                    self.scr.clear()  # que no se quede Gengar pintado en la siguiente pantalla
                     return "scan"
                 self.message = "Pon al menos un objetivo (o un XML)."
-            elif key in (curses.KEY_UP, curses.KEY_BTAB):
+            elif key in (term.KEY_UP, term.KEY_BTAB):
                 self.field = (self.field - 1) % len(_FIELDS)
-            elif key in (curses.KEY_DOWN, 9):  # TAB
+            elif key in (term.KEY_DOWN, 9):  # TAB
                 self.field = (self.field + 1) % len(_FIELDS)
             elif _FIELDS[self.field] in ("level", "exploits", "verify", "min_risk"):
                 self._cycle(key)
@@ -547,16 +397,12 @@ class Tui:
         started = time.monotonic()
         target = self.form["target"] or self.form["xml"]
         while th.is_alive():
-            self.scr.erase()
             h, w = self.scr.getmaxyx()
-            # Fondo: volcado hexadecimal que cae, en morado oscuro.
-            for _ in range(max(1, w * h // 40)):
-                _addstr(self.scr, random.randrange(1, max(2, h - 1)),
-                        random.randrange(1, max(2, w - 3)),
-                        f"{random.randrange(256):02x}", curses.color_pair(P_GHOST))
+            self.scr.erase()
+            self._draw_ghost(h, w)
             self._chrome("escaneando", "q / ESC para cancelar")
             spin = _SPIN[frame % len(_SPIN)]
-            verb = "cancelando" if cancelling else "gengar acecha"
+            verb = "cancelando" if cancelling else "escaneando"
             msg = f"{spin} {verb} {target} {spin}"
             bar_w = 30
             pos = frame % (2 * (bar_w - 6))
@@ -565,15 +411,15 @@ class Tui:
             info = (f"nivel {SCAN_LEVELS[self.form['level']]['label']} · "
                     f"{int(time.monotonic() - started)}s")
             inner = max(len(msg), bar_w, len(info)) + 4
-            box = ["╔" + "═" * inner + "╗"]
-            box += ["║" + s.center(inner) + "║" for s in ("", msg, "", bar, info, "")]
-            box += ["╚" + "═" * inner + "╝"]
-            top = (h - len(box)) // 2
-            for i, line in enumerate(box):
-                attr = curses.color_pair(P_ALTA if cancelling else P_PURPLE) | curses.A_BOLD
+            panel = ["╔" + "═" * inner + "╗"]
+            panel += ["║" + s.center(inner) + "║" for s in ("", msg, "", bar, info, "")]
+            panel += ["╚" + "═" * inner + "╝"]
+            top = (h - len(panel)) // 2
+            for i, line in enumerate(panel):
+                attr = term.color_pair(P_ALTA if cancelling else P_PURPLE) | term.A_BOLD
                 _addstr(self.scr, top + i, (w - len(line)) // 2, line, attr)
             self.scr.refresh()
-            curses.napms(120)
+            term.napms(70)
             frame += 1
             if not cancelling and self.scr.getch() in (ord("q"), ord("Q"), 27):
                 cancel_event.set()
@@ -606,7 +452,7 @@ class Tui:
         h, w = self.scr.getmaxyx()
         if not self.host:
             self._chrome("sin señal", "n nuevo escaneo · q salir")
-            _addstr(self.scr, 2, 3, "[x] El escaneo falló:", curses.color_pair(P_ALTA) | curses.A_BOLD)
+            _addstr(self.scr, 2, 3, "[x] El escaneo falló:", term.color_pair(P_ALTA) | term.A_BOLD)
             _addstr(self.scr, 3, 7, self.message or "sin datos")
             self.scr.refresh()
             return
@@ -621,21 +467,21 @@ class Tui:
         for risk in reversed(_RISKS):
             n = sum(1 for r in self.host["recommendations"] if r["risk"] == risk)
             badge = f"[{risk.upper()} {n}]"
-            _addstr(self.scr, 1, x, badge, curses.color_pair(_RISK_PAIR[risk]) | curses.A_BOLD)
+            _addstr(self.scr, 1, x, badge, term.color_pair(_RISK_PAIR[risk]) | term.A_BOLD)
             x += len(badge) + 1
-        _addstr(self.scr, 1, x + 1, f"filtro ≥ {self.view_filter}", curses.color_pair(P_DIM))
+        _addstr(self.scr, 1, x + 1, f"filtro ≥ {self.view_filter}", term.color_pair(P_DIM))
 
         _addstr(self.scr, 2, 2, f"  {'PUERTO':<7}{'RIESGO':<9}{'SERVICIO':<34}{'EXPL':<5}",
-                curses.color_pair(P_TITLE) | curses.A_BOLD | curses.A_UNDERLINE)
+                term.color_pair(P_TITLE) | term.A_BOLD | term.A_UNDERLINE)
         list_h = h - 11
         start = max(0, self.sel - list_h + 1)
         for i, r in enumerate(recs[start:start + list_h]):
             y = 3 + i
             idx = start + i
-            pair = curses.color_pair(_RISK_PAIR[r["risk"]])
-            attr = curses.color_pair(P_SEL) if idx == self.sel else pair
+            pair = term.color_pair(_RISK_PAIR[r["risk"]])
+            attr = term.color_pair(P_SEL) if idx == self.sel else pair
             if r["risk"] == "critica" and idx != self.sel:
-                attr |= curses.A_BOLD
+                attr |= term.A_BOLD
             mark = "▶ " if idx == self.sel else "  "
             line = (f"{mark}{r['port']:<7}{r['risk'].upper():<9}"
                     f"{r['friendly_service'][:33]:<34}"
@@ -644,38 +490,38 @@ class Tui:
 
         self._draw_detail(recs, h, w)
         if self.message:
-            _addstr(self.scr, h - 2, 2, self.message, curses.color_pair(P_ALTA) | curses.A_BOLD)
+            _addstr(self.scr, h - 2, 2, self.message, term.color_pair(P_ALTA) | term.A_BOLD)
         self.scr.refresh()
 
     def _draw_detail(self, recs, h, w):
         y0 = h - 7
-        _addstr(self.scr, y0 - 1, 1, "░▒▓" + "─" * (w - 8) + "▓▒░", curses.color_pair(P_GHOST))
+        _addstr(self.scr, y0 - 1, 1, "░▒▓" + "─" * (w - 8) + "▓▒░", term.color_pair(P_GHOST))
         if not recs:
             _addstr(self.scr, y0, 2, "(nada con el filtro actual: "
-                    f"riesgo ≥ {self.view_filter})", curses.color_pair(P_DIM))
+                    f"riesgo ≥ {self.view_filter})", term.color_pair(P_DIM))
             return
         r = recs[self.sel]
         prod = (r["product"] + " " + r["version"]).strip() or "-"
         _addstr(self.scr, y0, 2, f"Puerto {r['port']} — {r['friendly_service']}  [{prod}]",
-                curses.color_pair(_RISK_PAIR[r["risk"]]) | curses.A_BOLD)
+                term.color_pair(_RISK_PAIR[r["risk"]]) | term.A_BOLD)
         suggestion = f"→ {r['suggestion']}"
         if r.get("verified") is not None:
             label = {"VULNERABLE": "[NSE: CONFIRMADA]", "LIKELY": "[NSE: probable]",
                      "NOT": "[NSE: no vista]"}.get(r["verified"], "")
             suggestion += f"   {label}"
         _addstr(self.scr, y0 + 1, 2, suggestion)
-        _addstr(self.scr, y0 + 2, 2, f"  {r['reason']}", curses.color_pair(P_DIM))
+        _addstr(self.scr, y0 + 2, 2, f"  {r['reason']}", term.color_pair(P_DIM))
         exps = self.host["exploits_by_port"].get(r["port"], [])
         if exps:
             e = exps[0]
             cves = (" " + ", ".join(e["cves"])) if e["cves"] else ""
             extra = f"  (+{len(exps) - 1} más)" if len(exps) > 1 else ""
             _addstr(self.scr, y0 + 3, 2, f"» exploit: [{e['edb_id']}] {e['title']}{cves}{extra}",
-                    curses.color_pair(P_CRIT))
+                    term.color_pair(P_CRIT))
             # El PoC NO se dispara solo: se deja el comando para revisarlo a mano.
             if e.get("manual"):
                 _addstr(self.scr, y0 + 4, 2, "a mano: " + "  |  ".join(e["manual"]),
-                        curses.color_pair(P_DIM))
+                        term.color_pair(P_DIM))
 
     # --------------------------------------------------------- ejecutar en vivo
     def _confirm_overlay(self, prompt):
@@ -683,7 +529,7 @@ class Tui:
         h, w = self.scr.getmaxyx()
         _addstr(self.scr, h - 1, 2, " " * (w - 4))
         _addstr(self.scr, h - 1, 2, f"{prompt} [s/N/q=cancelar] ",
-                curses.color_pair(P_ALTA) | curses.A_BOLD)
+                term.color_pair(P_ALTA) | term.A_BOLD)
         self.scr.refresh()
         while True:
             k = self.scr.getch()
@@ -695,7 +541,7 @@ class Tui:
                 return False
 
     def _draw_live_pane(self, cmd, lines, running, code=None):
-        """Panel de salida en vivo del comando: un 'tmux' casero con curses,
+        """Panel de salida en vivo del comando: un 'tmux' casero,
         sin dependencia externa — se repinta con las líneas nuevas mientras
         el proceso corre."""
         self.scr.erase()
@@ -706,8 +552,8 @@ class Tui:
         else:
             hint = f"terminado, código {code} — pulsa una tecla para continuar"
         self._chrome("shell en vivo", hint)
-        _addstr(self.scr, 1, 3, "ghost@radar:~$ ", curses.color_pair(P_PURPLE) | curses.A_BOLD)
-        _addstr(self.scr, 1, 18, printable[: w - 21], curses.color_pair(P_PURPLE))
+        _addstr(self.scr, 1, 3, "ghost@radar:~$ ", term.color_pair(P_PURPLE) | term.A_BOLD)
+        _addstr(self.scr, 1, 18, printable[: w - 21], term.color_pair(P_PURPLE))
         body_h = h - 4
         for i, line in enumerate(lines[-body_h:]):
             _addstr(self.scr, 2 + i, 3, line[: w - 5])
@@ -749,7 +595,7 @@ class Tui:
             self._draw_live_pane(cmd, lines, running=True)
             if self.scr.getch() in (ord("q"), ord("Q"), 27) and done.get("proc"):
                 done["proc"].kill()
-            curses.napms(80)
+            term.napms(80)
         self.scr.nodelay(False)
         th.join()
         self._draw_live_pane(cmd, lines, running=False, code=done.get("code"))
@@ -804,9 +650,9 @@ class Tui:
             if key == ord("n"):
                 self.message = ""
                 return "form"
-            if key in (curses.KEY_UP, ord("k")) and self.sel > 0:
+            if key in (term.KEY_UP, ord("k")) and self.sel > 0:
                 self.sel -= 1
-            elif key in (curses.KEY_DOWN, ord("j")) and self.sel < len(recs) - 1:
+            elif key in (term.KEY_DOWN, ord("j")) and self.sel < len(recs) - 1:
                 self.sel += 1
             elif key == ord("f"):
                 self.view_filter = _RISKS[(_RISKS.index(self.view_filter) + 1) % len(_RISKS)]
@@ -818,9 +664,8 @@ class Tui:
 
 
 def _loop(scr, log_fh=None):
-    curses.curs_set(0)
     _init_colors()
-    scr.keypad(True)
+    splash(scr)
     app = Tui(scr, log_fh)
     screen = "form"
     while screen != "quit":
@@ -833,13 +678,9 @@ def _loop(scr, log_fh=None):
 
 
 def run(log_path=None):
-    # ESCDELAY corto: así ESC sale al instante y las flechas (que llegan como
-    # una ráfaga ESC[...) no se confunden con un ESC suelto de "salir".
-    os.environ.setdefault("ESCDELAY", "25")
     log_fh = open(log_path, "a", encoding="utf-8") if log_path else None
     try:
-        splash()
-        curses.wrapper(_loop, log_fh)
+        term.wrapper(_loop, log_fh)
     except KeyboardInterrupt:
         pass
     finally:
