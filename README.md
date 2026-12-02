@@ -58,6 +58,10 @@ exploitradar 10.10.10.5 -l rapido --no-exploits
 
 # Confirmar vulnerabilidades con los scripts NSE de nmap (no intrusivos)
 exploitradar 10.10.10.5 --verify --min-risk alta
+
+# Modo activo: al terminar el escaneo, te pregunta puerto a puerto si quieres
+# ejecutar cada comando sugerido (y lo deja logueado)
+exploitradar 10.10.10.5 --active --active-log sesion.log
 ```
 
 ### Opciones
@@ -73,6 +77,8 @@ exploitradar 10.10.10.5 --verify --min-risk alta
 | `-o, --out` | Guardar informe en archivo |
 | `-c, --concurrency` | Objetivos en paralelo (por defecto 4) |
 | `-t, --timeout` | Segundos máximos por escaneo (por defecto 600) |
+| `--active` | Modo activo: pregunta antes de ejecutar cada comando sugerido (nunca sin confirmación) |
+| `--active-log ARCHIVO` | Con `--active`, añade cada comando y su salida a este archivo |
 
 El color se desactiva solo si rediriges la salida o defines `NO_COLOR`.
 
@@ -90,8 +96,11 @@ infiere por la versión. Una vuln confirmada sube a `critica`.
 
 > **ExploitRadar triaja y verifica; no explota.** Para los exploits encontrados
 > deja a mano el comando (`searchsploit -x/-m <id>`) para que tú revises el PoC
-> y decidas, siempre dentro de tu alcance autorizado. No hay modo de disparo
-> automático a propósito: eso convertiría la herramienta en un arma autónoma.
+> y decidas, siempre dentro de tu alcance autorizado. **`--active` no cambia
+> esto:** solo automatiza mostrar cada comando sugerido (enumeración o lectura
+> del PoC) y preguntar antes de lanzarlo — sin tu "sí" explícito no se ejecuta
+> nada. Sigue sin haber disparo automático sin confirmación: eso convertiría
+> la herramienta en un arma autónoma.
 
 ## Arquitectura
 
