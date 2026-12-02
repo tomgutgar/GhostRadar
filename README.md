@@ -36,7 +36,7 @@ exploitradar-tui
 Portada con el radar en morado → formulario (objetivo, nivel, XML, exploits,
 riesgo) → escaneo con spinner → tabla navegable por riesgo con detalle por puerto.
 Teclas: `↑↓`/`jk` mover · `←→`/espacio cambiar opción · `f` filtro de riesgo ·
-`g` guardar informe · `n` nuevo escaneo · `q`/`ESC` salir. Solo `curses` (stdlib).
+`g` guardar informe · `n` nuevo escaneo · `q`/`ESC` salir. Solo `curses` (stdlib; en Windows se instala `windows-curses` automáticamente).
 
 ## Uso (CLI)
 

@@ -10,7 +10,10 @@ readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "MIT" }
 keywords = ["pentest", "nmap", "searchsploit", "redteam", "security", "triage"]
-dependencies = []  # solo stdlib, a propósito
+dependencies = [
+    # solo stdlib, a propósito; Windows no trae curses de serie
+    "windows-curses; sys_platform == 'win32'",
+]
 
 [project.scripts]
 exploitradar = "exploitradar.cli:main"
