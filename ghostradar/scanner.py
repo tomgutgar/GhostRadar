@@ -45,6 +45,17 @@ def nmap_available():
     return shutil.which("nmap") is not None
 
 
+def validate_target(target):
+    """Valida que el objetivo no pueda inyectar opciones a nmap ni contenga basura."""
+    if not isinstance(target, str) or not target.strip():
+        raise ScanError("Objetivo vacío o inválido.")
+    if target != target.strip() or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        raise ScanError(f"Objetivo inválido (contiene espacios o caracteres de control): {target!r}")
+    if target.startswith("-"):
+        raise ScanError(f"Objetivo inválido (no puede empezar por '-'): {target!r}")
+    return target
+
+
 def _terminate(proc):
     """Mata el subproceso y espera a que muera, sin propagar errores."""
     try:
@@ -93,6 +104,7 @@ def run_nmap(target, level="estandar", timeout=600, extra_args=None, cancel_even
     """
     if not nmap_available():
         raise ScanError("nmap no está instalado o no está en el PATH.")
+    validate_target(target)
     if level not in SCAN_LEVELS:
         raise ScanError(f"Nivel de escaneo desconocido: {level!r}")
 
@@ -128,13 +140,25 @@ def parse_nmap_xml(path, target=None):
         # nmap corrió pero el host no respondió / no había nada que parsear.
         return {"target": target, "ip": target, "up": False, "ports": []}
 
-    addr_el = host.find("address")
+    addr_el = host.find("address[@addrtype='ipv4']")
+    if addr_el is None:
+        addr_el = host.find("address[@addrtype='ipv6']")
+    if addr_el is None:
+        addr_el = host.find("address")
     ip = addr_el.get("addr") if addr_el is not None else (target or "?")
+
+    status_el = host.find("status")
+    if status_el is not None and status_el.get("state") == "down":
+        return {"target": target or ip, "ip": ip, "up": False, "ports": []}
 
     ports_parent = host.find("ports")
     ports = []
     if ports_parent is not None:
         for port_el in ports_parent.findall("port"):
+            try:
+                port_num = int(port_el.get("portid"))
+            except (TypeError, ValueError):
+                continue
             service_el = port_el.find("service")
             state_el = port_el.find("state")
             scripts = [
@@ -142,7 +166,7 @@ def parse_nmap_xml(path, target=None):
                 for s in port_el.findall("script")
             ]
             ports.append({
-                "port": int(port_el.get("portid")),
+                "port": port_num,
                 "protocol": port_el.get("protocol", ""),
                 "state": state_el.get("state") if state_el is not None else "unknown",
                 "service": service_el.get("name", "") if service_el is not None else "",

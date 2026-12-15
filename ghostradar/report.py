@@ -15,7 +15,13 @@ _VERIFY_LABEL = {
 
 
 def _edb_url(edb_id):
-    return f"https://www.exploit-db.com/exploits/{edb_id}" if edb_id else ""
+    clean_id = str(edb_id or "").strip()
+    return f"https://www.exploit-db.com/exploits/{clean_id}" if clean_id.isdigit() else ""
+
+
+def _md_cell(value):
+    """Escapa pipes y saltos de línea para no romper tablas Markdown."""
+    return str(value).replace("\r", " ").replace("\n", " ").replace("|", r"\|")
 
 
 def _cve_links_md(cves):
@@ -67,8 +73,8 @@ def _markdown_host(host):
               "|---|---|---|---|---|---|"]
     for p in result["ports"]:
         lines.append(
-            f"| {p['port']} | {p['protocol']} | {p['state']} | "
-            f"{p['service']} | {p['product']} | {p['version']} |"
+            f"| {_md_cell(p['port'])} | {_md_cell(p['protocol'])} | {_md_cell(p['state'])} | "
+            f"{_md_cell(p['service'])} | {_md_cell(p['product'])} | {_md_cell(p['version'])} |"
         )
     lines.append("")
 
@@ -91,7 +97,8 @@ def _markdown_host(host):
                 lines.append(f"- **NSE `{f['id']}`:** {first}")
 
         for e in exploits_by_port.get(r["port"], []):
-            edb = f"[{e['edb_id']}]({_edb_url(e['edb_id'])})" if e["edb_id"] else "(sin EDB-ID)"
+            url = _edb_url(e["edb_id"])
+            edb = f"[{e['edb_id']}]({url})" if url else (e["edb_id"] or "(sin EDB-ID)")
             cves = (" — " + _cve_links_md(e["cves"])) if e["cves"] else ""
             lines.append(f"- **Exploit público:** {edb} {e['title']}{cves}")
             if e.get("manual"):
@@ -137,7 +144,7 @@ def to_html(bundle):
                    "<th>Servicio</th><th>Producto</th><th>Versión</th></tr>")
         for p in result["ports"]:
             out.append(
-                f"<tr><td>{p['port']}</td><td>{e(p['protocol'])}</td><td>{e(p['state'])}</td>"
+                f"<tr><td>{e(str(p['port']))}</td><td>{e(p['protocol'])}</td><td>{e(p['state'])}</td>"
                 f"<td>{e(p['service'])}</td><td>{e(p['product'])}</td><td>{e(p['version'])}</td></tr>"
             )
         out.append("</table>")
@@ -145,9 +152,9 @@ def to_html(bundle):
         exploits_by_port = host.get("exploits_by_port", {})
         vuln_by_port = host.get("vuln_by_port", {})
         for r in host["recommendations"]:
-            risk = r["risk"]
+            risk = e(str(r["risk"]))
             out.append(f"<div class='rec r-{risk}'>")
-            out.append(f"<p><b>Puerto {r['port']} — {e(r['friendly_service'])}</b> "
+            out.append(f"<p><b>Puerto {e(str(r['port']))} — {e(r['friendly_service'])}</b> "
                        f"<span class='tag t-{risk}'>{risk.upper()}</span></p>")
             if r.get("verified") in _VERIFY_LABEL:
                 out.append(f"<p><b>Verificación:</b> {e(_VERIFY_LABEL[r['verified']])}</p>")
@@ -159,8 +166,12 @@ def to_html(bundle):
                     out.append(f"<p><b>NSE <code>{e(f['id'])}</code>:</b> {e(first)}</p>")
             for ex in exploits_by_port.get(r["port"], []):
                 url = _edb_url(ex["edb_id"])
-                edb = (f"[<a href='{e(url)}'>{e(ex['edb_id'])}</a>]" if ex["edb_id"]
-                       else "(sin EDB-ID)")
+                if url:
+                    edb = f"[<a href='{e(url)}'>{e(ex['edb_id'])}</a>]"
+                elif ex["edb_id"]:
+                    edb = f"[{e(ex['edb_id'])}]"
+                else:
+                    edb = "(sin EDB-ID)"
                 cves = ""
                 if ex["cves"]:
                     links = ", ".join(

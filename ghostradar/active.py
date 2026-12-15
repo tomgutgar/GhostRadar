@@ -28,7 +28,7 @@ def _log(log_fh, line):
 def _confirm(prompt):
     try:
         return input(prompt).strip().lower() in ("s", "si", "sí", "y", "yes")
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         return False
 
 
@@ -44,11 +44,16 @@ def _run_one(command, log_fh):
     _log(log_fh, f"{ts}  EJECUTA  {printable}")
     try:
         proc = subprocess.run(
-            command, capture_output=True, text=True, timeout=60, check=False,
+            command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=60, check=False,
         )
     except FileNotFoundError:
         terminal.warn(f"    comando no encontrado: {command[0]}")
         _log(log_fh, f"{ts}  ERROR    comando no encontrado: {command[0]}")
+        return
+    except OSError as e:
+        terminal.warn(f"    no pude ejecutar {command[0]}: {e}")
+        _log(log_fh, f"{ts}  ERROR    {e}")
         return
     except subprocess.TimeoutExpired:
         terminal.warn("    tiempo agotado (60s).")
@@ -83,7 +88,12 @@ def run_active(host, log_path=None):
     if not recs:
         return
 
-    log_fh = open(log_path, "a", encoding="utf-8") if log_path else None
+    log_fh = None
+    if log_path:
+        try:
+            log_fh = open(log_path, "a", encoding="utf-8")
+        except OSError as e:
+            terminal.warn(f"No pude abrir el log {log_path}: {e}")
     try:
         ip = host["result"]["ip"]
         print()

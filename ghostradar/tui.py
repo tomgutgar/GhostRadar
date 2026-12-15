@@ -5,14 +5,24 @@ Comparte el mismo motor que la CLI (ghostradar.engine).
 """
 import os
 import random
+import re
 import shlex
 import subprocess
+import sys
 import threading
 import time
 
 from . import active, engine, report, term
 from .rules import RISK_ORDER
 from .scanner import SCAN_LEVELS, ScanCancelled, ScanError
+
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _safe_report_name(ip):
+    """Sanea el nombre del informe para evitar path traversal y caracteres inválidos."""
+    clean = _SAFE_FILENAME_RE.sub("_", str(ip or "")).strip("._")
+    return f"informe-{clean or 'host'}.md"
 
 # Tu icono de radar, pintado en morado en la portada.
 _ICON_RAW = r"""⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
@@ -421,9 +431,11 @@ class Tui:
             self.scr.refresh()
             term.napms(70)
             frame += 1
-            if not cancelling and self.scr.getch() in (ord("q"), ord("Q"), 27):
-                cancel_event.set()
-                cancelling = True
+            if not cancelling:
+                k = self.scr.getch()
+                if k in (ord("q"), ord("Q")) or (k == 27 and self.scr.getch() == -1):
+                    cancel_event.set()
+                    cancelling = True
         self.scr.nodelay(False)
         th.join()
 
@@ -473,8 +485,8 @@ class Tui:
 
         _addstr(self.scr, 2, 2, f"  {'PUERTO':<7}{'RIESGO':<9}{'SERVICIO':<34}{'EXPL':<5}",
                 term.color_pair(P_TITLE) | term.A_BOLD | term.A_UNDERLINE)
-        list_h = h - 11
-        start = max(0, self.sel - list_h + 1)
+        list_h = max(0, h - 11)
+        start = max(0, self.sel - list_h + 1) if list_h else 0
         for i, r in enumerate(recs[start:start + list_h]):
             y = 3 + i
             idx = start + i
@@ -495,7 +507,7 @@ class Tui:
 
     def _draw_detail(self, recs, h, w):
         y0 = h - 7
-        _addstr(self.scr, y0 - 1, 1, "░▒▓" + "─" * (w - 8) + "▓▒░", term.color_pair(P_GHOST))
+        _addstr(self.scr, y0 - 1, 1, "░▒▓" + "─" * max(0, w - 8) + "▓▒░", term.color_pair(P_GHOST))
         if not recs:
             _addstr(self.scr, y0, 2, "(nada con el filtro actual: "
                     f"riesgo ≥ {self.view_filter})", term.color_pair(P_DIM))
@@ -527,7 +539,7 @@ class Tui:
     def _confirm_overlay(self, prompt):
         """Overlay de una línea. True = sí, False = no/omitir, None = cancelar todo."""
         h, w = self.scr.getmaxyx()
-        _addstr(self.scr, h - 1, 2, " " * (w - 4))
+        _addstr(self.scr, h - 1, 2, " " * max(0, w - 4))
         _addstr(self.scr, h - 1, 2, f"{prompt} [s/N/q=cancelar] ",
                 term.color_pair(P_ALTA) | term.A_BOLD)
         self.scr.refresh()
@@ -553,10 +565,11 @@ class Tui:
             hint = f"terminado, código {code} — pulsa una tecla para continuar"
         self._chrome("shell en vivo", hint)
         _addstr(self.scr, 1, 3, "ghost@radar:~$ ", term.color_pair(P_PURPLE) | term.A_BOLD)
-        _addstr(self.scr, 1, 18, printable[: w - 21], term.color_pair(P_PURPLE))
-        body_h = h - 4
-        for i, line in enumerate(lines[-body_h:]):
-            _addstr(self.scr, 2 + i, 3, line[: w - 5])
+        _addstr(self.scr, 1, 18, printable[: max(0, w - 21)], term.color_pair(P_PURPLE))
+        body_h = max(0, h - 4)
+        if body_h:
+            for i, line in enumerate(lines[-body_h:]):
+                _addstr(self.scr, 2 + i, 3, line[: max(0, w - 5)])
         self.scr.refresh()
 
     def _live_run(self, cmd):
@@ -567,21 +580,37 @@ class Tui:
         ts = active.timestamp()
         active._log(self.log_fh, f"{ts}  EJECUTA  {printable}")
         lines = []
+        lines_lock = threading.Lock()
         done = {}
+
+        def _kill_proc():
+            proc = done.get("proc")
+            if proc is not None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
 
         def worker():
             try:
                 proc = subprocess.Popen(
                     cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1,
+                    text=True, encoding="utf-8", errors="replace", bufsize=1,
                 )
             except FileNotFoundError:
-                lines.append(f"[x] comando no encontrado: {cmd[0]}")
+                with lines_lock:
+                    lines.append(f"[x] comando no encontrado: {cmd[0]}")
+                done["code"] = -1
+                return
+            except OSError as e:
+                with lines_lock:
+                    lines.append(f"[x] no pude ejecutar {cmd[0]}: {e}")
                 done["code"] = -1
                 return
             done["proc"] = proc
             for line in proc.stdout:
-                lines.append(line.rstrip())
+                with lines_lock:
+                    lines.append(line.rstrip())
             proc.wait()
             done["code"] = proc.returncode
 
@@ -590,16 +619,21 @@ class Tui:
         self.scr.nodelay(True)
         start = time.monotonic()
         while th.is_alive():
-            if time.monotonic() - start > 60 and done.get("proc"):
-                done["proc"].kill()
-            self._draw_live_pane(cmd, lines, running=True)
-            if self.scr.getch() in (ord("q"), ord("Q"), 27) and done.get("proc"):
-                done["proc"].kill()
+            if time.monotonic() - start > 60:
+                _kill_proc()
+            with lines_lock:
+                snapshot = list(lines)
+            self._draw_live_pane(cmd, snapshot, running=True)
+            k = self.scr.getch()
+            if k in (ord("q"), ord("Q")) or (k == 27 and self.scr.getch() == -1):
+                _kill_proc()
             term.napms(80)
         self.scr.nodelay(False)
         th.join()
-        self._draw_live_pane(cmd, lines, running=False, code=done.get("code"))
-        active._log(self.log_fh, "\n".join(lines))
+        with lines_lock:
+            snapshot = list(lines)
+        self._draw_live_pane(cmd, snapshot, running=False, code=done.get("code"))
+        active._log(self.log_fh, "\n".join(snapshot))
         active._log(self.log_fh, f"{active.timestamp()}  FIN      código {done.get('code')}")
         self.scr.getch()
 
@@ -631,7 +665,7 @@ class Tui:
         if not self.host:
             return
         bundle = report.build_bundle([self.host])
-        path = os.path.abspath(f"informe-{self.host['result']['ip']}.md")
+        path = os.path.abspath(_safe_report_name(self.host["result"]["ip"]))
         try:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(report.to_markdown(bundle))
@@ -678,7 +712,13 @@ def _loop(scr, log_fh=None):
 
 
 def run(log_path=None):
-    log_fh = open(log_path, "a", encoding="utf-8") if log_path else None
+    log_fh = None
+    if log_path:
+        try:
+            log_fh = open(log_path, "a", encoding="utf-8")
+        except OSError as e:
+            print(f"[x] No pude abrir el log {log_path}: {e}", file=sys.stderr)
+            return 1
     try:
         term.wrapper(_loop, log_fh)
     except KeyboardInterrupt:

@@ -7,11 +7,12 @@ informe en Markdown/JSON/HTML.
 import argparse
 import concurrent.futures
 import sys
+import threading
 
 from . import active, engine, terminal
 from . import exploits as exploits_mod
 from . import report as report_mod
-from .scanner import SCAN_LEVELS, ScanError, nmap_available
+from .scanner import SCAN_LEVELS, ScanCancelled, ScanError, nmap_available
 
 RISK_CHOICES = ["baja", "media", "alta", "critica"]
 
@@ -56,12 +57,12 @@ def _build_parser():
     return p
 
 
-def _process_target(target, args):
+def _process_target(target, args, cancel_event=None):
     """Escanea (o lee XML) un objetivo y devuelve el dict de host para el bundle."""
     return engine.analyze(
         target, level=args.level, from_xml=args.from_xml,
         do_exploits=not args.no_exploits, min_risk=args.min_risk, timeout=args.timeout,
-        do_verify=args.verify,
+        do_verify=args.verify, cancel_event=cancel_event,
     )
 
 
@@ -130,6 +131,12 @@ def _validate(args):
     if not args.targets:
         terminal.error("Indica al menos un objetivo. Usa -h para ayuda.")
         return 2
+    if args.concurrency < 1:
+        terminal.error("--concurrency debe ser al menos 1.")
+        return 2
+    if args.timeout < 1:
+        terminal.error("--timeout debe ser al menos 1 segundo.")
+        return 2
     if args.from_xml and len(args.targets) > 1:
         terminal.error("--from-xml analiza un solo host; pasa un único objetivo (etiqueta).")
         return 2
@@ -150,16 +157,27 @@ def _validate(args):
 def _run_scans(args):
     """Escaneo concurrente. Devuelve (results, errors) por objetivo."""
     results, errors = {}, {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
-        futures = {pool.submit(_process_target, t, args): t for t in args.targets}
+    targets = list(dict.fromkeys(args.targets))
+    cancel_event = threading.Event()
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.concurrency))
+    try:
+        futures = {pool.submit(_process_target, t, args, cancel_event): t for t in targets}
         for fut in concurrent.futures.as_completed(futures):
             t = futures[fut]
             try:
                 results[t] = fut.result()
-            except ScanError as e:
+            except (ScanError, ScanCancelled) as e:
                 errors[t] = str(e)
             except Exception as e:  # noqa: BLE001 - un objetivo roto no tumba el resto
                 errors[t] = f"error inesperado: {e}"
+    except KeyboardInterrupt:
+        cancel_event.set()
+        for fut in futures:
+            fut.cancel()
+        pool.shutdown(wait=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
     return results, errors
 
 
@@ -202,7 +220,7 @@ def main(argv=None):
         return 130
 
     hosts = []
-    for t in args.targets:  # imprimir en el orden pedido, no en el de llegada
+    for t in dict.fromkeys(args.targets):  # imprimir en el orden pedido, sin duplicados
         if t in results:
             _print_host(results[t])
             if args.active:

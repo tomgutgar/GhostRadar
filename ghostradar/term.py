@@ -112,7 +112,9 @@ class Screen:
         row = self.cells[y]
         for i, ch in enumerate(text):
             if 0 <= x + i < self.w:
-                row[x + i] = (ch, attr)
+                # Evita inyección de secuencias ANSI/control desde banners o salidas.
+                safe_ch = " " if ord(ch) < 32 or ord(ch) == 127 else ch
+                row[x + i] = (safe_ch, attr)
 
     def attron(self, attr):
         self._attr = attr

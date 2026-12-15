@@ -185,16 +185,27 @@ FRIENDLY_SERVICE_NAMES = {
 }
 
 
+def _is_safe_target_arg(target_ip):
+    """Comprueba que target_ip sea seguro como argumento de CLI (sin '-' inicial ni espacios)."""
+    return (
+        isinstance(target_ip, str)
+        and bool(target_ip)
+        and not target_ip.startswith("-")
+        and not any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in target_ip)
+    )
+
+
 def get_recommendations(ports, target_ip):
     """Una recomendación por cada puerto abierto, con su riesgo y comando listo."""
     recs = []
+    safe_target = _is_safe_target_arg(target_ip)
     for p in ports:
         if p["state"] != "open":
             continue
         key = (p["service"] or "").lower()
         rule = RULES_BY_SERVICE.get(key, DEFAULT_RULE)
         command = None
-        if rule["command"]:
+        if rule["command"] and safe_target:
             command = [arg.format(ip=target_ip) for arg in rule["command"]]
         # Rellena la IP y el puerto reales en la sugerencia para copiar/pegar.
         suggestion = (rule["tool"]

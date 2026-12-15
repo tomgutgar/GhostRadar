@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from .scanner import ScanError, nmap_available, run_cancellable
+from .scanner import ScanError, nmap_available, run_cancellable, validate_target
 
 # Solo detección de vulnerabilidades. Nunca explotación ni denegación de servicio.
 VULN_SCRIPT_SELECTOR = "vuln and not (dos or exploit)"
@@ -22,10 +22,10 @@ def _parse_state(output):
     Devuelve 'VULNERABLE', 'LIKELY' (probable) o 'NOT' (no confirmado).
     """
     up = output.upper()
-    if "STATE: LIKELY VULNERABLE" in up or "LIKELY VULNERABLE" in up:
-        return "LIKELY"
     if "STATE: VULNERABLE" in up:
         return "VULNERABLE"
+    if "STATE: LIKELY VULNERABLE" in up or "LIKELY VULNERABLE" in up:
+        return "LIKELY"
     # Respaldo para scripts que no usan la librería estándar.
     if "VULNERABLE" in up and "NOT VULNERABLE" not in up:
         return "VULNERABLE"
@@ -47,12 +47,16 @@ def _parse_vuln_xml(path):
     ports_parent = host.find("ports")
     if ports_parent is not None:
         for port_el in ports_parent.findall("port"):
+            try:
+                port_num = int(port_el.get("portid"))
+            except (TypeError, ValueError):
+                continue
             findings = []
             for s in port_el.findall("script"):
                 out = (s.get("output") or "").strip()
                 findings.append({"id": s.get("id", ""), "output": out, "state": _parse_state(out)})
             if findings:
-                by_port[int(port_el.get("portid"))] = findings
+                by_port.setdefault(port_num, []).extend(findings)
 
     hostscript = host.find("hostscript")
     if hostscript is not None:
@@ -72,6 +76,7 @@ def run_vuln_scripts(target, ports, timeout=600, cancel_event=None):
     """
     if not nmap_available():
         raise ScanError("nmap no está instalado o no está en el PATH.")
+    validate_target(target)
     open_ports = sorted({p["port"] for p in ports if p.get("state") == "open"})
     if not open_ports:
         return {}, []
