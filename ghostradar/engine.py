@@ -2,7 +2,7 @@
 
 Devuelve un dict de host:
     {"result": {...}, "recommendations": [...], "exploits_by_port": {...},
-     "vuln_by_port": {...}, "vuln_host": [...]}
+     "vuln_by_port": {...}, "vuln_host": [...], "warnings": [...]}
 """
 from . import exploits as exploits_mod
 from . import rules
@@ -26,11 +26,21 @@ def analyze(target, level="estandar", from_xml=None, do_exploits=True,
 
     recs = rules.get_recommendations(result["ports"], result["ip"])
 
+    warnings = []  # lo que falta en el resultado, para no darlo por completo
+    if result.get("omitted_hosts"):
+        warnings.append(f"Hay {result['omitted_hosts']} host(s) activo(s) más sin analizar: "
+                        "pásalos como objetivos separados.")
+
     exploits_by_port = {}
     if do_exploits and result.get("up", True):
         exploits_by_port = exploits_mod.exploits_for_ports(
             result["ports"], cancel_event=cancel_event)
         rules.apply_exploit_risk(recs, exploits_by_port)
+        failed = [str(p["port"]) for p in result["ports"] if p["state"] == "open"
+                  and (p["product"].strip(), p["version"].strip()) in exploits_mod.failed_lookups]
+        if failed:
+            warnings.append("searchsploit falló; sin cruce de exploits en puerto(s): "
+                            + ", ".join(failed))
 
     vuln_by_port, vuln_host = {}, []
     if do_verify and result.get("up", True):
@@ -48,4 +58,5 @@ def analyze(target, level="estandar", from_xml=None, do_exploits=True,
         "exploits_by_port": exploits_by_port,
         "vuln_by_port": vuln_by_port,
         "vuln_host": vuln_host,
+        "warnings": warnings,
     }

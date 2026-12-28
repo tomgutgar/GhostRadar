@@ -7,6 +7,7 @@ import os
 import random
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -267,7 +268,10 @@ class Tui:
         if nxt in (ord("["), ord("O")):
             result = {65: term.KEY_UP, 66: term.KEY_DOWN,
                       67: term.KEY_RIGHT, 68: term.KEY_LEFT,
-                      90: term.KEY_BTAB}.get(self.scr.getch(), -1)
+                      90: term.KEY_BTAB}.get(k := self.scr.getch(), -1)
+            # Supr, F5...: ESC [ 3 ~. Sin consumir el resto, el '~' acaba en el campo.
+            while 0x20 <= k < 0x40:
+                k = self.scr.getch()
         self.scr.nodelay(False)
         return result
 
@@ -309,7 +313,7 @@ class Tui:
         _addstr(self.scr, 1, 4, "ghost@radar", term.color_pair(P_PURPLE) | term.A_BOLD)
         _addstr(self.scr, 1, 15, ":~$ ./ghostradar --configurar", term.color_pair(P_DIM))
         rows = [
-            ("Objetivo(s)", self.form["target"] or "(escribe una IP/host)"),
+            ("Objetivo", self.form["target"] or "(escribe una IP/host)"),
             ("XML nmap (opcional)", self.form["xml"] or "(vacío = escanear con nmap)"),
             ("Nivel", f"< {SCAN_LEVELS[self.form['level']]['label']} >"),
             ("Cruzar exploits", "< sí >" if self.form["exploits"] else "< no >"),
@@ -361,7 +365,7 @@ class Tui:
                 if self.form["target"] or self.form["xml"]:
                     self.message = ""
                     return "scan"
-                self.message = "Pon al menos un objetivo (o un XML)."
+                self.message = "Pon un objetivo (o un XML)."
             elif key in (term.KEY_UP, term.KEY_BTAB):
                 self.field = (self.field - 1) % len(_FIELDS)
             elif key in (term.KEY_DOWN, 9):  # TAB
@@ -450,6 +454,7 @@ class Tui:
             self.host = box["host"]
             self.view_filter = self.form["min_risk"]
             self.sel = 0
+            self.message = " ".join(self.host.get("warnings", []))
         return "results"
 
     # -------------------------------------------------------------- resultados
@@ -587,14 +592,20 @@ class Tui:
             proc = done.get("proc")
             if proc is not None:
                 try:
-                    proc.kill()
+                    # Al grupo entero: searchsploit es bash y sus hijos
+                    # mantendrían abierto el pipe (y el panel) tras matarlo.
+                    if os.name == "posix":
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    else:
+                        proc.kill()
                 except OSError:
                     pass
 
         def worker():
             try:
                 proc = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, start_new_session=True,
                     text=True, encoding="utf-8", errors="replace", bufsize=1,
                 )
             except FileNotFoundError:
@@ -618,16 +629,20 @@ class Tui:
         th.start()
         self.scr.nodelay(True)
         start = time.monotonic()
-        while th.is_alive():
-            if time.monotonic() - start > 60:
-                _kill_proc()
-            with lines_lock:
-                snapshot = list(lines)
-            self._draw_live_pane(cmd, snapshot, running=True)
-            k = self.scr.getch()
-            if k in (ord("q"), ord("Q")) or (k == 27 and self.scr.getch() == -1):
-                _kill_proc()
-            term.napms(80)
+        try:
+            while th.is_alive():
+                if time.monotonic() - start > 60:
+                    _kill_proc()
+                with lines_lock:
+                    snapshot = list(lines)
+                self._draw_live_pane(cmd, snapshot, running=True)
+                k = self.scr.getch()
+                if k in (ord("q"), ord("Q")) or (k == 27 and self.scr.getch() == -1):
+                    _kill_proc()
+                term.napms(80)
+        except KeyboardInterrupt:  # está en su propia sesión: Ctrl+C no le llega
+            _kill_proc()
+            raise
         self.scr.nodelay(False)
         th.join()
         with lines_lock:

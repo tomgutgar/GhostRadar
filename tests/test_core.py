@@ -383,6 +383,8 @@ def test_term_screen_sanitizes_control_chars():
     from ghostradar import term
 
     scr = term.Screen(io.StringIO())
+    scr.addstr(1, 0, "\x9b31m")  # CSI de 8 bits
+    assert scr.cells[1][0][0] == " "
     scr.addstr(0, 0, "ok\x1b[31m\r\n\x07!")
     rendered = "".join(ch for ch, _ in scr.cells[0][:12])
     assert "\x1b" not in rendered and "\r" not in rendered and "\n" not in rendered and "\x07" not in rendered
@@ -421,6 +423,166 @@ def test_active_commands_for_rec():
         ["searchsploit", "-x", "42315"],
         ["searchsploit", "-m", "42315"],
     ]
+
+
+def _parse_text(xml, target="10.0.0.5"):
+    path = _write(xml)
+    try:
+        return parse_nmap_xml(path, target=target)
+    finally:
+        os.remove(path)
+
+
+def _with_fake_searchsploit(script, fn):
+    """Corre fn(dir) con un `searchsploit` falso (bash) y la caché limpia."""
+    saved = exploits._searchsploit_cmd
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = os.path.join(tmp, "searchsploit")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write(script)
+        exploits._searchsploit_cmd = lambda: ("bash", fake)
+        exploits._query.cache_clear()
+        try:
+            return fn(tmp)
+        finally:
+            exploits._searchsploit_cmd = saved
+            exploits._query.cache_clear()
+            exploits.failed_lookups.clear()
+
+
+def test_banner_cannot_run_commands_through_searchsploit():
+    # Regresión: el searchsploit real mete los términos en un `eval`.
+    script = 'shift; for t in "$@"; do eval "echo \\"$t\\"" >/dev/null; done; echo "{}"'
+
+    def check(tmp):
+        mark = os.path.join(tmp, "pwned")
+        for bad in (f"$(touch {mark})", f"`touch {mark}`", f'";touch {mark};"', f"$(touch${{IFS}}{mark})"):
+            exploits.find_exploits("foo", bad)
+            exploits.find_exploits(bad, "1.0")
+        assert not os.path.exists(mark)
+        assert not exploits.failed_lookups
+
+    _with_fake_searchsploit(script, check)
+    assert exploits._sanitize_term("Apache Tomcat/Coyote JSP 1.1-rc2") == "Apache Tomcat/Coyote JSP 1.1-rc2"
+    assert exploits._sanitize_term("x $ --update") == "x update"
+
+
+def test_searchsploit_failure_is_reported_and_not_cached():
+    from ghostradar import engine
+
+    # Falla la primera vez y responde a partir de la segunda.
+    script = ('d=$(dirname "$0"); if [ ! -e "$d/ya" ]; then touch "$d/ya"; exit 1; fi; '
+              'echo \'{"RESULTS_EXPLOIT":[{"Title":"T","EDB-ID":"1"}]}\'')
+    xml = _write(SAMPLE_XML.replace('state="open"/>\n        <service name="http"',
+                                    'state="closed"/>\n        <service name="http"'))
+
+    def check(_tmp):
+        first = engine.analyze("10.0.0.5", from_xml=xml)
+        assert first["exploits_by_port"] == {} and "21" in first["warnings"][0]
+        assert "Aviso" in report.render(report.build_bundle([first]), "markdown")
+        second = engine.analyze("10.0.0.5", from_xml=xml)
+        assert list(second["exploits_by_port"]) == [21] and second["warnings"] == []
+
+    try:
+        _with_fake_searchsploit(script, check)
+    finally:
+        os.remove(xml)
+
+
+def test_parse_multiple_hosts_https_and_controls():
+    r = _parse_text("""<nmaprun>
+      <host><status state="down"/><address addr="10.0.0.1" addrtype="ipv4"/></host>
+      <host><status state="up"/><address addr="10.0.0.2" addrtype="ipv4"/><ports>
+        <port protocol="tcp" portid="8443"><state state="open"/>
+          <service name="http" tunnel="ssl" product="ngi&#x9b;31mnx"/></port>
+        <port protocol="tcp" portid="1"><state/></port></ports></host>
+      <host><status state="up"/><address addr="10.0.0.3" addrtype="ipv4"/></host>
+    </nmaprun>""")
+    assert r["ip"] == "10.0.0.2" and r["omitted_hosts"] == 1
+    assert r["ports"][0]["service"] == "https" and r["ports"][0]["product"] == "ngi31mnx"
+    assert r["ports"][1]["state"] == "unknown"
+    rec = rules.get_recommendations(r["ports"], r["ip"])[0]
+    assert "https://10.0.0.2:8443" in rec["suggestion"]
+    host = {"result": r, "recommendations": [rec]}
+    assert "&lt;wordlist>" in report.render(report.build_bundle([host]), "markdown")
+
+
+def test_nmap_command_and_unresolved_target():
+    from ghostradar import scanner
+
+    assert "-6" in scanner.nmap_cmd([], "o.xml", "2001:db8::1")
+    cmd = scanner.nmap_cmd(["-sV"], "o.xml", "10.0.0.5")
+    assert "-6" not in cmd and "--noninteractive" in cmd and cmd[-1] == "10.0.0.5"
+
+    saved = scanner.run_cancellable, scanner.nmap_available
+    scanner.nmap_available = lambda: True
+    scanner.run_cancellable = lambda *a: (
+        0, 'Failed to resolve "x".\nWARNING: No targets were specified, so 0 hosts scanned.')
+    try:
+        scanner.run_nmap("x.invalid")
+        assert False, "un DNS fallido no es un host caído"
+    except scanner.ScanError as e:
+        assert "Failed to resolve" in str(e)
+    finally:
+        scanner.run_cancellable, scanner.nmap_available = saved
+
+
+class _KeyScr:
+    """Pantalla falsa: devuelve las teclas dadas y guarda lo pintado."""
+    def __init__(self, keys=(), idle=-1):
+        self.keys, self.idle, self.text = list(keys), idle, []
+
+    def getmaxyx(self): return 30, 100
+    def getch(self): return self.keys.pop(0) if self.keys else self.idle
+    def addstr(self, y, x, text, attr=0): self.text.append(text)
+    def _nop(self, *a): pass
+    erase = refresh = nodelay = border = attron = attroff = _nop
+
+
+def test_tui_form_single_target_and_special_keys():
+    from ghostradar import tui
+
+    scr = _KeyScr([27, ord("["), ord("3"), ord("~"), ord("a"), 10])  # Supr, 'a', ENTER
+    app = tui.Tui(scr)
+    assert app.form_screen() == "scan"
+    assert app.form["target"] == "a"
+    # El TUI escanea un solo objetivo: la etiqueta no puede prometer varios.
+    assert any("Objetivo" in t for t in scr.text) and not any("Objetivo(s)" in t for t in scr.text)
+
+
+def test_tui_kill_also_kills_children():
+    import time
+
+    from ghostradar import tui
+
+    if os.name != "posix":
+        return
+    t0 = time.monotonic()
+    # El hijo hereda el pipe: matando solo al padre, el panel esperaría 20 s.
+    tui.Tui(_KeyScr([-1] * 5, idle=ord("q")))._live_run(["sh", "-c", "sleep 20; true"])
+    assert time.monotonic() - t0 < 5
+
+
+def test_active_strips_escapes_and_survives_ctrl_c():
+    import contextlib
+    import io
+
+    from ghostradar import active
+
+    saved = active._confirm, active.subprocess.run
+    active._confirm = lambda prompt: True
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            active._run_one([sys.executable, "-c", "print('a\\x1b]0;x\\x07b')"], None)
+
+            def ctrl_c(*a, **k):
+                raise KeyboardInterrupt
+            active.subprocess.run = ctrl_c
+            active._run_one(["x"], None)  # no debe propagar
+    finally:
+        active._confirm, active.subprocess.run = saved
+    assert "a]0;xb" in buf.getvalue() and "interrumpido" in buf.getvalue()
 
 
 def load_tests(loader, tests, pattern):

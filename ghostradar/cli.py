@@ -74,6 +74,9 @@ def _print_host(host):
         terminal.warn("El host no respondió / no se detectaron puertos.")
         return
 
+    for msg in host.get("warnings", []):
+        terminal.warn(msg)
+
     open_ports = [p for p in result["ports"] if p["state"] == "open"]
     terminal.info(f"{len(open_ports)} puerto(s) abierto(s) de {len(result['ports'])} vistos.")
 

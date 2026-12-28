@@ -42,12 +42,12 @@ RULES_BY_SERVICE = {
         "command": None, "risk": "media",
     },
     "http": {
-        "tool": "gobuster dir -u http://<ip> -w <wordlist>  /  nikto -h <ip>",
+        "tool": "gobuster dir -u http://<ip>:<puerto> -w <wordlist>  /  nikto -h <ip> -p <puerto>",
         "reason": "hay un servidor web: se pueden descubrir rutas ocultas o vulnerabilidades conocidas",
         "command": None, "risk": "baja",
     },
     "https": {
-        "tool": "gobuster dir -u https://<ip> -w <wordlist> -k  /  nikto -h <ip> -ssl",
+        "tool": "gobuster dir -u https://<ip>:<puerto> -w <wordlist> -k  /  nikto -h <ip> -p <puerto> -ssl",
         "reason": "mismo motivo que HTTP, pero cifrado",
         "command": None, "risk": "baja",
     },

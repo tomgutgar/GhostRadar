@@ -2,6 +2,7 @@
 
 Lo que devuelve un escaneo es un dict:
     {"target": "10.0.0.1", "ip": "10.0.0.1", "up": True, "ports": [ ... ]}
+Si el XML trae más hosts activos (p. ej. un CIDR), "omitted_hosts" dice cuántos.
 Cada puerto:
     {"port": 80, "protocol": "tcp", "state": "open",
      "service": "http", "product": "Apache", "version": "2.4.49", "scripts": [...]}
@@ -12,6 +13,8 @@ import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+
+from .terminal import strip_controls
 
 # Niveles de escaneo. Mismos tres de siempre, pero documentados.
 SCAN_LEVELS = {
@@ -56,6 +59,13 @@ def validate_target(target):
     return target
 
 
+def nmap_cmd(args, xml_path, target):
+    """Línea de nmap. Sin --noninteractive, nmap lee /dev/tty: le roba teclas al
+    TUI y deja el terminal sin eco si lo matamos. IPv6 literal necesita -6."""
+    ipv6 = ["-6"] if ":" in target else []
+    return ["nmap", "--noninteractive", *ipv6, *args, "-oX", xml_path, target]
+
+
 def _terminate(proc):
     """Mata el subproceso y espera a que muera, sin propagar errores."""
     try:
@@ -76,7 +86,8 @@ def run_cancellable(cmd, timeout, cancel_event=None):
     fd, err_path = tempfile.mkstemp(suffix=".err", prefix="ghostradar_")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as errf:
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=errf, text=True)
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=errf, text=True)
             start = time.monotonic()
             while proc.poll() is None:
                 if cancel_event is not None and cancel_event.is_set():
@@ -115,9 +126,11 @@ def run_nmap(target, level="estandar", timeout=600, extra_args=None, cancel_even
     fd, xml_path = tempfile.mkstemp(suffix=".xml", prefix="ghostradar_")
     os.close(fd)
     try:
-        rc, err = run_cancellable(["nmap", *args, "-oX", xml_path, target], timeout, cancel_event)
+        rc, err = run_cancellable(nmap_cmd(args, xml_path, target), timeout, cancel_event)
         if rc != 0:
             raise ScanError(err.strip() or f"nmap salió con código {rc}")
+        if "No targets were specified" in err:  # p. ej. DNS fallido: nmap sale con 0
+            raise ScanError(err.strip())
         return parse_nmap_xml(xml_path, target=target)
     except subprocess.TimeoutExpired:
         raise ScanError(f"nmap superó el tiempo límite ({timeout}s) escaneando {target}.") from None
@@ -135,7 +148,9 @@ def parse_nmap_xml(path, target=None):
     except (ET.ParseError, FileNotFoundError, OSError) as e:
         raise ScanError(f"No pude leer el XML de nmap: {e}") from e
 
-    host = root.find("host")
+    hosts = root.findall("host")
+    alive = [h for h in hosts if h.find("status[@state='down']") is None]
+    host = next(iter(alive or hosts), None)
     if host is None:
         # nmap corrió pero el host no respondió / no había nada que parsear.
         return {"target": target, "ip": target, "up": False, "ports": []}
@@ -162,17 +177,24 @@ def parse_nmap_xml(path, target=None):
             service_el = port_el.find("service")
             state_el = port_el.find("state")
             scripts = [
-                {"id": s.get("id", ""), "output": (s.get("output") or "").strip()}
+                {"id": s.get("id", ""), "output": strip_controls(s.get("output")).strip()}
                 for s in port_el.findall("script")
             ]
+            svc = service_el.attrib if service_el is not None else {}
+            name = strip_controls(svc.get("name"))
+            if name == "http" and svc.get("tunnel") == "ssl":
+                name = "https"  # con -sV nmap reporta HTTPS como http + túnel ssl
             ports.append({
                 "port": port_num,
                 "protocol": port_el.get("protocol", ""),
-                "state": state_el.get("state") if state_el is not None else "unknown",
-                "service": service_el.get("name", "") if service_el is not None else "",
-                "product": service_el.get("product", "") if service_el is not None else "",
-                "version": service_el.get("version", "") if service_el is not None else "",
+                "state": state_el.get("state", "unknown") if state_el is not None else "unknown",
+                "service": name,
+                "product": strip_controls(svc.get("product")),
+                "version": strip_controls(svc.get("version")),
                 "scripts": scripts,
             })
 
-    return {"target": target or ip, "ip": ip, "up": True, "ports": ports}
+    result = {"target": target or ip, "ip": ip, "up": True, "ports": ports}
+    if len(alive) > 1:
+        result["omitted_hosts"] = len(alive) - 1
+    return result

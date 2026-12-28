@@ -10,7 +10,14 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from .scanner import ScanError, nmap_available, run_cancellable, validate_target
+from .scanner import (
+    ScanError,
+    nmap_available,
+    nmap_cmd,
+    run_cancellable,
+    validate_target,
+)
+from .terminal import strip_controls
 
 # Solo detección de vulnerabilidades. Nunca explotación ni denegación de servicio.
 VULN_SCRIPT_SELECTOR = "vuln and not (dos or exploit)"
@@ -53,7 +60,7 @@ def _parse_vuln_xml(path):
                 continue
             findings = []
             for s in port_el.findall("script"):
-                out = (s.get("output") or "").strip()
+                out = strip_controls(s.get("output")).strip()
                 findings.append({"id": s.get("id", ""), "output": out, "state": _parse_state(out)})
             if findings:
                 by_port.setdefault(port_num, []).extend(findings)
@@ -61,7 +68,7 @@ def _parse_vuln_xml(path):
     hostscript = host.find("hostscript")
     if hostscript is not None:
         for s in hostscript.findall("script"):
-            out = (s.get("output") or "").strip()
+            out = strip_controls(s.get("output")).strip()
             host_level.append({"id": s.get("id", ""), "output": out, "state": _parse_state(out)})
 
     return by_port, host_level
@@ -86,8 +93,7 @@ def run_vuln_scripts(target, ports, timeout=600, cancel_event=None):
     os.close(fd)
     try:
         rc, err = run_cancellable(
-            ["nmap", "-sV", "-p", port_arg,
-             "--script", VULN_SCRIPT_SELECTOR, "-oX", xml_path, target],
+            nmap_cmd(["-sV", "-p", port_arg, "--script", VULN_SCRIPT_SELECTOR], xml_path, target),
             timeout, cancel_event)
         if rc != 0:
             raise ScanError(err.strip() or f"nmap (verify) salió con código {rc}")

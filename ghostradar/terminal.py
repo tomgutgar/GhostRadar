@@ -4,6 +4,7 @@ Si la salida no es una terminal (p. ej. se redirige a un archivo) o la variable
 de entorno NO_COLOR existe, no se pintan colores: el texto sale limpio.
 """
 import os
+import re
 import sys
 
 _ENABLED = sys.stdout.isatty() and "NO_COLOR" not in os.environ
@@ -30,6 +31,15 @@ RISK_COLOR = {
     "alta": "red",
     "critica": "brightred",
 }
+
+
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def strip_controls(text):
+    """Quita caracteres de control (C0 salvo tab/salto de línea, y C1) de un texto
+    remoto, para que un banner no pueda colar secuencias de escape en el terminal."""
+    return _CTRL_RE.sub("", text or "")
 
 
 def color(text, *names):

@@ -20,8 +20,10 @@ def _edb_url(edb_id):
 
 
 def _md_cell(value):
-    """Escapa pipes y saltos de línea para no romper tablas Markdown."""
-    return str(value).replace("\r", " ").replace("\n", " ").replace("|", r"\|")
+    """Escapa pipes, saltos de línea y '<' (HTML embebido, o un <wordlist> que
+    el visor se tragaría como etiqueta) en texto que va a Markdown."""
+    return (str(value).replace("\r", " ").replace("\n", " ")
+            .replace("|", r"\|").replace("<", "&lt;"))
 
 
 def _cve_links_md(cves):
@@ -68,6 +70,8 @@ def _markdown_host(host):
         lines += ["_El host no respondió / no se detectaron puertos._", ""]
         return lines
 
+    for msg in host.get("warnings", []):
+        lines += [f"> **Aviso:** {msg}", ""]
     lines += ["### Puertos detectados", ""]
     lines += ["| Puerto | Proto | Estado | Servicio | Producto | Versión |",
               "|---|---|---|---|---|---|"]
@@ -80,27 +84,27 @@ def _markdown_host(host):
 
     lines += ["### Recomendaciones (de mayor a menor riesgo)", ""]
     for r in recs:
-        lines.append(f"#### Puerto {r['port']} — {r['friendly_service']}  ·  riesgo: **{r['risk'].upper()}**")
+        lines.append(f"#### Puerto {r['port']} — {_md_cell(r['friendly_service'])}  ·  riesgo: **{r['risk'].upper()}**")
         if r.get("verified") in _VERIFY_LABEL:
             lines.append(f"- **Verificación:** {_VERIFY_LABEL[r['verified']]}")
-        lines.append(f"- **Sugerencia:** {r['suggestion']}")
+        lines.append(f"- **Sugerencia:** {_md_cell(r['suggestion'])}")
         lines.append(f"- **Por qué:** {r['reason']}")
 
         for s in scripts_by_port.get(r["port"], []):
             first = s["output"].splitlines()[0] if s["output"] else ""
-            lines.append(f"- **nmap -sC ya comprobó:** {first}")
+            lines.append(f"- **nmap -sC ya comprobó:** {_md_cell(first)}")
             lines.append(f"    _(repetir: `nmap --script {s['id']} {result['ip']}`)_")
 
         for f in vuln_by_port.get(r["port"], []):
             if f["state"] in ("VULNERABLE", "LIKELY"):
                 first = f["output"].splitlines()[0].strip() if f["output"] else f["id"]
-                lines.append(f"- **NSE `{f['id']}`:** {first}")
+                lines.append(f"- **NSE `{f['id']}`:** {_md_cell(first)}")
 
         for e in exploits_by_port.get(r["port"], []):
             url = _edb_url(e["edb_id"])
             edb = f"[{e['edb_id']}]({url})" if url else (e["edb_id"] or "(sin EDB-ID)")
             cves = (" — " + _cve_links_md(e["cves"])) if e["cves"] else ""
-            lines.append(f"- **Exploit público:** {edb} {e['title']}{cves}")
+            lines.append(f"- **Exploit público:** {edb} {_md_cell(e['title'])}{cves}")
             if e.get("manual"):
                 manual = " · ".join(f"`{c}`" for c in e["manual"])
                 lines.append(f"    _(revisar/copiar el PoC a mano: {manual})_")
@@ -140,6 +144,8 @@ def to_html(bundle):
             out.append("<p class='muted'>El host no respondió / sin puertos.</p>")
             continue
 
+        for msg in host.get("warnings", []):
+            out.append(f"<p><b>Aviso:</b> {e(msg)}</p>")
         out.append("<table><tr><th>Puerto</th><th>Proto</th><th>Estado</th>"
                    "<th>Servicio</th><th>Producto</th><th>Versión</th></tr>")
         for p in result["ports"]:

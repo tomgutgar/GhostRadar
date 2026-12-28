@@ -44,9 +44,13 @@ def _run_one(command, log_fh):
     _log(log_fh, f"{ts}  EJECUTA  {printable}")
     try:
         proc = subprocess.run(
-            command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=60, check=False,
+            command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=60, check=False,
         )
+    except KeyboardInterrupt:  # Ctrl+C corta el comando, no pierde el informe
+        terminal.warn("    interrumpido.")
+        _log(log_fh, f"{ts}  ERROR    interrumpido")
+        return
     except FileNotFoundError:
         terminal.warn(f"    comando no encontrado: {command[0]}")
         _log(log_fh, f"{ts}  ERROR    comando no encontrado: {command[0]}")
@@ -60,7 +64,7 @@ def _run_one(command, log_fh):
         _log(log_fh, f"{ts}  ERROR    timeout")
         return
     out = (proc.stdout or "") + (proc.stderr or "")
-    print(out.rstrip() or terminal.color("    (sin salida)", "gray"))
+    print(terminal.strip_controls(out).rstrip() or terminal.color("    (sin salida)", "gray"))
     _log(log_fh, out.rstrip())
     _log(log_fh, f"{ts}  FIN      código {proc.returncode}")
 
