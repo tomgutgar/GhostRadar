@@ -585,6 +585,32 @@ def test_active_strips_escapes_and_survives_ctrl_c():
     assert "a]0;xb" in buf.getvalue() and "interrumpido" in buf.getvalue()
 
 
+def test_exploits_for_ports_parallel_dedup_and_cancel():
+    import threading
+
+    from ghostradar.scanner import ScanCancelled
+
+    calls = []
+    original = exploits.find_exploits
+    exploits.find_exploits = lambda p, v="": calls.append(p) or ([p] if p != "nada" else [])
+    try:
+        ports = [{"port": n, "product": prod, "state": "open"}
+                 for n, prod in ((139, "smb"), (445, "smb"), (53, "dns"), (53, "nada"))]
+        assert exploits.exploits_for_ports(ports) == {139: ["smb"], 445: ["smb"], 53: ["dns"]}
+        assert sorted(calls) == ["dns", "nada", "smb"]
+        event = threading.Event()
+        event.set()
+        try:
+            exploits.exploits_for_ports(ports, cancel_event=event)
+        except ScanCancelled:
+            pass
+        else:
+            raise AssertionError("debería cancelar")
+        assert len(calls) == 3
+    finally:
+        exploits.find_exploits = original
+
+
 def load_tests(loader, tests, pattern):
     import unittest
 
