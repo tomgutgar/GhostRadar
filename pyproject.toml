@@ -8,7 +8,8 @@ version = "2.1.0"
 description = "Triage de pentest automatizado desde la terminal: nmap + searchsploit, priorizado por riesgo."
 readme = "README.md"
 requires-python = ">=3.8"
-license = { text = "MIT" }
+# Sin clave `license`: setuptools retira la forma de tabla en feb-2027 y la nueva
+# ("MIT") exige setuptools>=77, que no existe para Python 3.8. LICENSE va incluido.
 keywords = ["pentest", "nmap", "searchsploit", "redteam", "security", "triage"]
 dependencies = []  # solo stdlib, a propósito
 
